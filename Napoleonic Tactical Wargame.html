@@ -1,0 +1,677 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Napoleonic Tactical Wargame</title>
+<meta name="claude:search" content="A turn-based tactical Napoleonic battle game on a hex map with no dice. Play against a built-in AI, an LLM, or another player on the same device, or watch two LLMs fight. Build custom maps, scenarios and reinforcements, and run headless simulations to test balance. It looks like a board wargame with blue and red unit counters on a hex map.">
+<style>
+:root{--bg:#e9ecee;--fg:#1c2226;--card:#fff;--bd:#aeb7bd;--ac:#2f5fa8;--bad:#b03030;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161a1d;--fg:#e4e8ea;--card:#232a2f;--bd:#46515a;--ac:#7aa7ee;--bad:#e06a6a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161a1d;--fg:#e4e8ea;--card:#232a2f;--bd:#46515a;--ac:#7aa7ee;--bad:#e06a6a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 Georgia,'Times New Roman',serif}
+#app{padding:8px;max-width:1320px;margin:auto}
+h1,h2,h3{margin:.3em 0}
+button{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:4px;padding:4px 9px;margin:2px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--ac)}button:disabled{opacity:.4;cursor:default}
+button.pri{background:var(--ac);color:#fff;border-color:var(--ac);padding:7px 14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}.main{flex:1 1 560px;min-width:0}.side{flex:0 1 340px;min-width:260px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:8px;margin-bottom:8px}
+.sc{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{padding:2px 5px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+tr.sel td{background:#ffd40044}tr.dead td{opacity:.45}tr[onclick]{cursor:pointer}
+.gate{min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px}
+.N{color:#2f5fa8}.S{color:#b03030}.log{max-height:230px;overflow:auto;font-size:13px}
+.vic{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;z-index:50;padding:12px}.vbox{background:var(--card);border:5px solid var(--ac);border-radius:14px;padding:24px 36px;text-align:center;max-width:92vw;animation:pop .7s cubic-bezier(.2,1.6,.4,1)}.vbig{font-size:clamp(34px,9vw,84px);font-weight:900;letter-spacing:2px;line-height:1.1;margin-bottom:8px}
+@keyframes pop{0%{transform:scale(.15) rotate(-6deg);opacity:0}100%{transform:scale(1) rotate(0);opacity:1}}
+@media(prefers-reduced-motion:reduce){.vbox{animation:none}}
+svg text{pointer-events:none;font-family:system-ui,sans-serif}
+</style></head><body><noscript>This game needs JavaScript.</noscript><div id="app"></div>
+<script>
+// ===== data =====
+const NM=['Blue','Red'],DN=['E','NE','NW','W','SW','SE'],TL='RIEHAPLNC',TY={};
+('R|Riflemen|45,7,3,3,3,1,7,6,4,2,1,3;I|Line infantry|85,12,2,1,3,6,7,4,6,2,4,5;E|Elite infantry|140,13,2,1,3,7,10,4,6,2,6,8;H|Horse artillery|60,4,4,3,5,0,3,2,3,3,0,2;A|Foot artillery|65,4,2,3,6,0,3,1,2,4,0,3;P|Positional artillery|95,5,1,4,6,0,4,1,2,3,0,3;L|Light cavalry|40,7,5,0,0,6,6,5,4,0,3,3;N|Lancers|60,8,4,1,5,2,5,2,4,2,1,3;C|Heavy cavalry|65,9,4,0,0,10,6,3,4,0,6,4').split(';').forEach(s=>{const[k,n,v]=s.split('|'),a=v.split(',').map(Number);TY[k]={k,n,fr:a[0],mp:a[1],mob:a[2],rng:a[3],fi:a[4],me:a[5],mo:a[6],fro:a[7],fl:a[8],rf:a[9],rm:a[10],rmo:a[11]}});
+const MAP=['.........V..........','....................','.HHHHHHHHHHHHHHHVHWW','........HHH.......W.','.........VH.....V...','....V.........V.....','...WW............V..','...WW...............','...WW............V..','....V.........V.....','.........VH.....V...','........HHH.......W.','.HHHHHHHHHHHHHHHVHWW','....................','.........V..........'];
+const C=20,R=15,N=C*R,T=[],X=[],Y=[],Q=[],Rr=[],NB=[],MC=[1,2,1,2,99,1],TPI=[0,2,2,2,0,0],TPF=[0,0,0,0,0,0],TC={'.':0,W:1,V:2,H:3,'~':4,'=':5};
+const idx=(c,r)=>(r-1)*C+c-1,cr=i=>[i%C+1,(i/C|0)+1];
+for(let i=0;i<N;i++){const[c,r]=cr(i);T.push(TC[MAP[r-1][c-1]]);Rr.push(r);X.push(c+(r%2==0?.5:0));Y.push(-r*Math.sqrt(3)/2);Q.push(c-Math.floor((r-1)/2))}
+const SYM0=T.slice();
+const DA=[[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+for(let i=0;i<N;i++)NB.push(DA.map(([dq,dr])=>{const rr=Rr[i]+dr,cc=Q[i]+dq+Math.floor((rr-1)/2);return cc>=1&&cc<=C&&rr>=1&&rr<=R?idx(cc,rr):-1}));
+const dist=(a,b)=>{const dq=Q[a]-Q[b],dr=Rr[a]-Rr[b];return(Math.abs(dq)+Math.abs(dr)+Math.abs(dq+dr))/2};
+const ang=(a,b)=>(Math.atan2(Y[b]-Y[a],X[b]-X[a])*180/Math.PI+360)%360;
+function inArc(a,b,f,fr){if(fr>=6)return true;const d=((ang(a,b)-(f*60+(fr%2==0?30:0))+180)%360+360)%360-180;return Math.abs(d)<=30*fr+1e-6}
+const NRM=[0,1,2,3,4,5].map(k=>[Math.cos(k*Math.PI/3),Math.sin(k*Math.PI/3)]),LC={};
+function losGeom(a,b){const key=a*400+b;if(LC[key])return LC[key];const ax=X[a],ay=Y[a],dx=X[b]-ax,dy=Y[b]-ay;
+ const r0=Math.max(1,Math.min(Rr[a],Rr[b])-1),r1=Math.min(R,Math.max(Rr[a],Rr[b])+1),c0=Math.max(1,Math.floor(Math.min(ax,X[b])-1.2)),c1=Math.min(C,Math.ceil(Math.max(ax,X[b])+1.2)),inter=[],pairs=new Map();
+ for(let rr=r0;rr<=r1;rr++)for(let cc=c0;cc<=c1;cc++){const h=idx(cc,rr);if(h==a||h==b)continue;const cx=X[h],cy=Y[h];let t0=0,t1=1,ok=true;
+  for(const[nx,ny]of NRM){const den=nx*dx+ny*dy,num=.5-(nx*(ax-cx)+ny*(ay-cy));if(Math.abs(den)<1e-12){if(num<-1e-9){ok=false;break}}else{const t=num/den;if(den>0)t1=Math.min(t1,t);else t0=Math.max(t0,t)}}
+  if(!ok||t1-t0<=1e-9)continue;const tm=(t0+t1)/2,px_=ax+tm*dx-cx,py_=ay+tm*dy-cy;let best=-1,bk=0;
+  NRM.forEach(([nx,ny],k)=>{const v=nx*px_+ny*py_;if(v>best){best=v;bk=k}});
+  if(best<.5-1e-7)inter.push(h);else{const o=NB[h][bk];pairs.set(Math.min(h,o)+'/'+Math.max(h,o),[h,o])}}
+ return LC[key]=[inter,[...pairs.values()]]}
+function losClear(a,b,sk){const[inter,pairs]=losGeom(a,b),hok=T[a]==3&&T[b]==3,bl=h=>(h!=sk&&G.occ.has(h))||T[h]==1||T[h]==2||(T[h]==3&&!hok);
+ for(const h of inter)if(bl(h))return false;
+ for(const p of pairs)if(p.every(h=>h>=0&&h!=a&&h!=b&&bl(h)))return false;return true}
+// ===== engine =====
+let G={},S,SESS=0;
+const L=s=>G.log.push(s),onb=u=>u.alive&&u.hex!=null,F=u=>u.fl?u.t.rf:u.t.fi,ME=u=>u.fl?u.t.rm:u.t.me,MO=u=>u.fl?u.t.rmo:u.t.mo;
+const occ=h=>G.occ.get(h)||[],unitAt=h=>occ(h)[0],foes=a=>G.units.filter(u=>u.army!=a&&onb(u));
+function put(u,h,f){u.hex=h;if(f!=null)u.f=f;if(!G.occ.has(h))G.occ.set(h,[]);G.occ.get(h).push(u)}
+function lift(u){const l=G.occ.get(u.hex);if(l){l.splice(l.indexOf(u),1);if(!l.length)G.occ.delete(u.hex)}}
+function mv(u,h){const o=u.hex;lift(u);put(u,h);if(G.paths)(G.paths[u.id]=G.paths[u.id]||[o]).push(h)}
+function destroy(u){if(u.hex!=null){lift(u);u.hex=null}u.alive=false;u.des=true;u.rt=false;L(u.id+' is destroyed')}
+const dmg=(v,a,t)=>Math.max(0,v-TPI[T[t]]-TPF[T[a]]);
+function canFire(u,th){const d=dist(u.hex,th);return d>=1&&!(u.k=='N'&&d==1)&&d-1<=u.t.rng&&F(u)>0&&inArc(u.hex,th,u.f,u.t.fro)&&(d==1||losClear(u.hex,th))}
+const adjArc=(u,th)=>dist(u.hex,th)==1&&inArc(u.hex,th,u.f,u.t.fro);
+function legalCombatOrders(u){const o=[['H']];if(!onb(u)||u.rt||u.over)return o;for(let f=0;f<6;f++)if(f!=u.f)o.push(['CF',f]);const lan=u.k=='N';
+ for(const e of foes(u.army)){if((!u.moved||lan)&&canFire(u,e.hex))o.push(['FIRE',e.id]);if(!(u.moved&&lan)&&adjArc(u,e.hex))o.push(['MELEE',e.id])}return o}
+const legal=(u,o)=>legalCombatOrders(u).some(x=>JSON.stringify(x)==JSON.stringify(o));
+const enemyAdj=(army,h)=>NB[h].some(n=>n>=0&&occ(n).some(o=>o.army!=army&&!o.rt));
+function simMove(u,legs){let h=u.hex,f=u.f,mob=u.t.mob,over=false,mvd=0;
+ for(const[d,n]of legs)for(let i=0;i<n;i++){if(mob<=0)return[h,f,over,mvd];const nh=NB[h][d];if(nh<0||T[nh]==4||G.occ.has(nh))return[h,f,over,mvd];
+  const cost=MC[T[nh]];h=nh;f=d;mvd++;if(cost>mob)return[h,f,true,mvd];mob-=cost;if(S.cfg.stop&&enemyAdj(u.army,h))return[h,f,over,mvd]}
+ return[h,f,over,mvd]}
+function reach(u){const out=[],seen=new Set(),m=u.t.mob,Ls=[];
+ for(let d=0;d<6;d++)for(let a=1;a<=m;a++)Ls.push([[d,a]]);
+ for(let d=0;d<6;d++)for(const d2 of[(d+1)%6,(d+5)%6])for(let a=1;a<m;a++)for(let b=1;a+b<=m;b++)Ls.push([[d,a],[d2,b]]);
+ for(const legs of Ls){const[h,f,ov,n]=simMove(u,legs);if(!n)continue;const k=h+'/'+f+'/'+ov;if(seen.has(k))continue;seen.add(k);out.push({end:h,f,over:ov,legs})}return out}
+const tmu=(u,kind)=>{const L=u.trail?u.trail.length:1;return[kind=='enter'?L:kind=='ret'?L-2:L-1,u.t.mob||1]};
+function bestOf(cl,st){const q=cl.map(u=>{const k=st.get(u);return tmu(u,k=='enter'||k=='ret'?k:'stay')});let mn=0;for(let i=1;i<cl.length;i++)if(q[i][0]*q[mn][1]<q[mn][0]*q[i][1])mn=i;
+ const g=cl.filter((u,i)=>q[i][0]*q[mn][1]==q[mn][0]*q[i][1]),mx=Math.max(...g.map(u=>u.mp)),top=g.filter(u=>u.mp==mx);return top.length==1?top[0]:null}
+function resolveMoves(c0){const st=new Map(),tg=new Map();for(const[u,h]of c0){st.set(u,'enter');tg.set(u,h)}
+ const mvg=u=>st.get(u)=='enter'||st.get(u)=='ret',back=u=>u.trail&&u.trail.length>1?u.trail[u.trail.length-2]:null;
+ const fail=u=>{const q=st.get(u);if(q=='enter'){st.set(u,'fall');return true}if(q=='ret'){st.set(u,'imm');return true}return false};
+ for(let it=0;it<300;it++){let ch=false;const by=new Map();
+  for(const u of st.keys())if(mvg(u)){const h=tg.get(u);if(!by.has(h))by.set(h,[]);by.get(h).push(u)}
+  for(const[h,E]of by){const stay=occ(h).filter(o=>!mvg(o)),fl=stay.filter(o=>st.get(o)=='fall'),im=stay.filter(o=>st.get(o)!='fall');
+   if(im.length){for(const e of E)if(fail(e))ch=true;continue}
+   const cl=E.concat(fl);if(cl.length<2)continue;const w=bestOf(cl,st);
+   for(const c of cl){if(c===w)continue;if(E.includes(c)){if(fail(c))ch=true}else if(w&&E.includes(w)){const b=back(c);if(b!=null){st.set(c,'ret');tg.set(c,b)}else st.set(c,'imm');ch=true}}}
+  const nx=new Map();for(const u of st.keys())if(mvg(u))for(const o of occ(tg.get(u)))if(o!==u&&mvg(o))nx.set(u,o);
+  for(const s0 of nx.keys()){const seen=[];let x=s0;while(x&&!seen.includes(x)){seen.push(x);x=nx.get(x)}if(x)for(const y of seen.slice(seen.indexOf(x)))if(fail(y))ch=true}
+  if(!ch)break}
+ const win=new Map(),ret=new Map();for(const[u,q]of st){if(q=='enter')win.set(u,tg.get(u));else if(q=='ret')ret.set(u,tg.get(u))}return{win,ret}}
+function mStep(ms){const cand=new Map();
+ for(const u of ms){if(!u.mva)continue;if(u.mobl<=0||u.mi>=u.dirs.length){u.mva=false;continue}const nh=NB[u.hex][u.dirs[u.mi]];if(nh<0||T[nh]==4){u.mva=false;continue}cand.set(u,nh)}
+ const{win,ret}=resolveMoves(cand);for(const u of cand.keys())if(!win.has(u))u.mva=false;const ent=[];
+ for(const[u,h]of ret){mv(u,h);u.trail.pop();u.mva=false}
+ for(const[u,nh]of win){const cost=MC[T[nh]];mv(u,nh);u.trail.push(nh);u.moved=true;u.mi++;const b=u.mobl;u.mobl-=cost;
+  if(cost>b){u.over=true;u.mva=false}else if(u.mobl<=0||u.mi>=u.dirs.length)u.mva=false;ent.push(u)}
+ for(const u of ent)if(u.mva&&S.cfg.stop&&enemyAdj(u.army,u.hex))u.mva=false}
+function flipFriends(u,h){for(const o of occ(h))if(o!==u&&o.army==u.army&&!o.fl){o.fl=true;L(o.id+' is shaken and flips')}}
+function leaveMap(u){u.last=u.hex;lift(u);u.hex=null;u.off=true;u.ra=false;L(u.id+' routs off the map')}
+function rStep(u){if(!(u.ra&&onb(u)))return;if(u.mobl<=0){u.ra=false;return}const nh=NB[u.hex][(u.f+3)%6];if(nh<0){leaveMap(u);return}
+ if(T[nh]==4||occ(nh).some(o=>o.army!=u.army)){u.ra=false;if(u.rc==0)destroy(u);return}
+ const cost=MC[T[nh]];mv(u,nh);u.rp.push(nh);u.rc++;flipFriends(u,nh);const b=u.mobl;u.mobl-=cost;if(cost>b||u.mobl<=0)u.ra=false}
+function slide(r){const d=(r.f+3)%6;for(;;){const nh=NB[r.hex][d];if(nh<0){leaveMap(r);return}
+ if(T[nh]==4||occ(nh).some(o=>o.army!=r.army)){for(const h of r.rp.slice(0,-1).reverse())if(!occ(h).filter(o=>o!==r).length){mv(r,h);return}destroy(r);return}
+ mv(r,nh);r.rp.push(nh);flipFriends(r,nh);if(occ(nh).length==1)return}}
+function settle(rs){const set=new Set(rs);for(let i=0;i<30;i++){const sl=[];
+ for(const r of[...rs].sort((a,b)=>a.id<b.id?-1:1)){if(!onb(r))continue;const oc=occ(r.hex).filter(o=>o!==r);if(!oc.length)continue;
+  if(oc.some(o=>!set.has(o))){sl.push(r);continue}const grp=oc.concat(r),best=Math.max(...grp.map(g=>g.t.mob)),top=grp.filter(g=>g.t.mob==best);if(!(top.length==1&&top[0]===r))sl.push(r)}
+ if(!sl.length)return;sl.forEach(r=>{if(onb(r))slide(r)})}}
+function manoeuvre(ord){const movers=[],routers=[];G.units.forEach(u=>{u.moved=u.over=u.mva=false});
+ for(const u of G.units){if(!onb(u))continue;if(u.rt){u.mobl=u.t.mob;u.ra=true;u.rc=0;u.rp=[u.hex];routers.push(u);continue}
+  const o=ord[u.id]||['H'];if(o[0]=='CF')u.f=o[1];else if(o[0]=='M'){u.dirs=[];for(const[d,n]of o[1])for(let i=0;i<n;i++)u.dirs.push(d);u.mi=0;u.mobl=u.t.mob;u.mva=true;u.trail=[u.hex];movers.push(u)}}
+ recSnap('turn');
+ for(let g=0;g<400;g++){const act=movers.filter(u=>u.mva).map(u=>({u,n:u.mi+1,r:false})).concat(routers.filter(r=>r.ra&&onb(r)).map(u=>({u,n:u.rc+1,r:true})));if(!act.length)break;
+  let mn=act[0];for(const a of act)if(a.n*mn.u.t.mob<mn.n*a.u.t.mob)mn=a;const grp=act.filter(a=>a.n*mn.u.t.mob==mn.n*a.u.t.mob);
+  grp.filter(a=>a.r).forEach(a=>rStep(a.u));mStep(grp.filter(a=>!a.r).map(a=>a.u))}
+ settle(routers);recSnap('move')}
+function applyHits(hs){G.units.forEach(u=>u.dstep=0);
+ for(const[a,t,d,k]of hs){if(d<=0)continue;{const ef=Math.min(d,t.mp),fv=t.t.fr*ef/t.t.mp;a.dealt=(a.dealt||0)+fv;if(k=='fires on')a.dF=(a.dF||0)+fv;else a.dM=(a.dM||0)+fv;if(t.mp>0&&ef>=t.mp)a.kills=(a.kills||0)+1}t.mp=Math.max(0,t.mp-d);t.dsub+=d;t.dstep+=d;L(`${a.id} ${k} ${t.id}: ${d} damage (Manpower ${t.mp}/${t.t.mp})`)}
+ G.units.forEach(u=>{if(onb(u)&&u.mp<=0)destroy(u)});
+ G.units.forEach(u=>{if(onb(u)&&u.dstep>0&&!u.rt&&!u.brk&&u.dsub>=MO(u)){u.brk=true;L(`${u.id} breaks (damage ${u.dsub} >= Morale ${MO(u)})`)}});
+ G.units.forEach(u=>{if(u.alive&&!u.fl&&u.mp<=u.t.fl){u.fl=true;L(u.id+' flips to reduced strength')}});recSnap(hs.length&&hs[0][3]=='fires on'?'Fire':'Melee',hs.filter(h=>h[2]>0).map(h=>({a:h[0].id,t:h[1].id,d:h[2],k:h[3]})))}
+function combat(ord){G.units.forEach(u=>{u.dsub=0;u.brk=false});const os=[];
+ for(const u of G.units)if(onb(u)&&!u.rt){let o=ord[u.id]||['H'];if(!legal(u,o))o=['H'];os.push([u,o])}
+ os.forEach(([u,o])=>{if(o[0]=='CF')u.f=o[1]});recSnap('turn');
+ applyHits(os.filter(([u,o])=>o[0]=='FIRE').map(([u,o])=>{const t=G.by[o[1]];return[u,t,dmg(F(u),u.hex,t.hex),'fires on']}));
+ let pend=os.filter(([u,o])=>o[0]=='MELEE');
+ while(pend.length){pend=pend.filter(([u])=>u.alive&&!u.brk);if(!pend.length)break;const mx=Math.max(...pend.map(([u])=>MO(u))),grp=pend.filter(([u])=>MO(u)==mx);pend=pend.filter(([u])=>MO(u)!=mx);
+  applyHits(grp.filter(([u,o])=>onb(G.by[o[1]])).map(([u,o])=>{const t=G.by[o[1]];return[u,t,dmg(ME(u),u.hex,t.hex),'strikes']}))}
+ G.units.forEach(u=>{if(u.brk&&u.alive){u.rt=true;u.nb=(u.nb||0)+1;u.rr=G.turn+3;L(u.id+' routs for two turns')}});recSnap('rout')}
+function startTurn(){for(const u of G.units)if(u.alive&&u.rt&&u.rr<=G.turn){u.rt=false;if(u.off){let best=null,bd=1e9;for(let h=0;h<N;h++){if(G.occ.has(h)||T[h]==4)continue;const d=dist(u.last,h);if(d<bd){best=h;bd=d}}u.off=false;put(u,best);L(u.id+' returns to the board')}}}
+const fl=a=>G.units.filter(u=>u.army==a).reduce((s,u)=>s+(u.des?u.t.fr:u.t.fr*(u.t.mp-Math.max(u.mp,0))/u.t.mp),0);
+function objCheck(){const w=new Set();for(const o of S.cfg.objs){const ok=o.hexes.every(h=>occ(h).some(u=>u.army==o.side&&onb(u)&&!u.rt));o.cnt=ok?(o.cnt||0)+1:0;if(o.cnt>=o.turns)w.add(o.side)}return w}
+function check(){const c=S.cfg,l=[fl(0),fl(1)],p=[l[0]/G.spent[0],l[1]/G.spent[1]],b=[p[0]>=c.brk[0]/100,p[1]>=c.brk[1]/100];
+ if(b[0]||b[1]){if(b[0]&&b[1])return Math.abs(p[0]-p[1])<1e-12?{w:-1,why:'both armies broke equally'}:{w:p[0]>p[1]?1:0,why:'both broke; larger loss loses'};return{w:b[0]?1:0,why:'army break ('+c.brk[b[0]?0:1]+'% of francs spent)'}}
+ if(S.sub=='c'){const w=objCheck();if(w.size==1)return{w:[...w][0],why:'held the objective hexes long enough'};if(w.size==2)return{w:-1,why:'both sides completed their objectives'};
+  if(c.awT&&G.turn>=c.awT)return{w:c.awS,why:'automatic win at turn '+c.awT+' (nobody had won earlier)'};
+  if(G.turn>=c.tl)return{w:Math.abs(l[0]-l[1])<1e-9?-1:(l[1]>l[0]?0:1),why:'turn limit: more franc loss inflicted wins'}}
+ return null}
+// ===== setup =====
+const tot=a=>TL.split('').reduce((s,k)=>s+(S.buy[a][k]||0)*TY[k].fr,0);
+const dcfg=()=>({fr:[700,700],lo:[490,490],hi:[560,560],brk:[45,45],tl:15,awT:0,awS:0,objs:[],mode:'buy',stop:true});
+function fresh(){T.splice(0,N,...SYM0);S={cfg:dcfg(),sc:[],scSel:null,mapName:'Symmetrical Waterloo',msg:'',ph:'start',gate:null,buy:[{},{}],lock:[{},{}],cur:0,sel:null,sub:'m',ord:[{},{}],pick:null,reach:null,df:4,dsel:null,out:null}}
+function initGame(){G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],placer:0};
+ for(let a=0;a<2;a++)for(const k of TL)for(let i=1;i<=(S.buy[a][k]||0);i++){const t=TY[k],u={id:'BR'[a]+k+i,army:a,k,t,hex:null,f:0,mp:t.mp,fl:false,alive:true,des:false,rt:false,rr:0,off:false,last:null,moved:false,over:false,dsub:0,dstep:0,brk:false};G.units.push(u);G.by[u.id]=u;G.rem[a].push(u)}
+ G.spent=[0,1].map(a=>tot(a));const n0=G.rem[0].length,n1=G.rem[1].length;G.placer=n0<n1?0:n1<n0?1:0;G.plan=[null,null];G.face=[null,null];G.secAI=0;S.dep=null;S.ph='depmode';r()}
+const placing=()=>{const p=G.placer;return G.rem[p].length?p:G.rem[1-p].length?1-p:null};
+const zone=a=>{const s=new Set();for(let h=0;h<N;h++){const row=Rr[h];if((a==0?row<=3:row>=13)&&T[h]!=4)s.add(h)}return s};
+// ===== built-in AI (port of the heuristic agent) =====
+const frpm=u=>u.t.fr/u.t.mp,rnd=()=>Math.random(),SH={I:.3,E:.1,R:.08,A:.1,P:.07,H:.05,L:.08,N:.1,C:.12};
+function aiBuy(a,lim){const c=S.buy[a];for(;;){const t=tot(a),o=Object.keys(SH).filter(k=>TY[k].fr<=lim-t);if(!o.length)break;const sc=k=>SH[k]-(c[k]||0)*TY[k].fr/(t||1);c[o.reduce((p,q)=>sc(q)>sc(p)?q:p)]=(c[o.reduce((p,q)=>sc(q)>sc(p)?q:p)]||0)+1}}
+function aiPlan(a){const rw=a?[13,14,15]:[3,2,1],sl=r=>[...Array(20)].map((_,i)=>idx(i+1,r)).filter(h=>T[h]!=4).sort((x,y)=>(T[x]==1)-(T[y]==1)||Math.abs(X[x]-10.5)-Math.abs(X[y]-10.5)||x-y);
+ const us=G.rem[a],P={},used=new Set(),take=(u,l)=>{const h=l.find(h=>!used.has(h));if(h!=null){used.add(h);P[u.id]=h}};
+ const inf=us.filter(u=>'EI'.includes(u.k)).sort((x,y)=>(x.k!='E')-(y.k!='E')),gun=us.filter(u=>'HAP'.includes(u.k)),f=[];
+ while(inf.length||gun.length)f.push(...inf.splice(0,2),...gun.splice(0,1));
+ f.forEach(u=>take(u,sl(rw[0])));us.filter(u=>'LNC'.includes(u.k)).forEach(u=>take(u,sl(rw[1]).reverse()));us.filter(u=>u.k=='R').forEach(u=>take(u,sl(rw[1])));return P}
+function aiPlace(a){const P=G.plan[a]||(G.plan[a]=aiPlan(a)),us=G.rem[a],u=us.find(x=>P[x.id]!=null&&!G.occ.has(P[x.id]))||us[0];let h=P[u.id];if(h==null||G.occ.has(h))h=[...zone(a)].find(x=>!G.occ.has(x));
+ let bf=0,bd=1e9;for(let f=0;f<6;f++){const d=Math.abs((f*60+(u.t.fro%2==0?30:0)-(a?90:270)+540)%360-180);if(d<bd-1e-9){bf=f;bd=d}}
+ put(u,h,G.face[a]&&G.face[a][u.id]!=null?G.face[a][u.id]:bf);G.rem[a]=us.filter(x=>x!==u);G.placer=1-a}
+function fireFrom(u,h,f,th,sk){const d=dist(h,th);return d>=1&&!(u.k=='N'&&d==1)&&d-1<=u.t.rng&&F(u)>0&&inArc(h,th,f,u.t.fro)&&(d==1||losClear(h,th,sk))}
+function attVal(u,h,e,kind){const dm=dmg(kind=='fire'?F(u):ME(u),h,e.hex);if(dm<=0)return-1;const g=e.t.fr*Math.min(dm,e.mp)/e.t.mp+(dm>=MO(e)?.3*e.t.fr*e.mp/e.t.mp:0);let ret=0;
+ if(inArc(e.hex,h,e.f,e.t.fro)){const d=dist(h,e.hex);if(kind=='fire'){if(F(e)>0&&d-1<=e.t.rng&&(d==1||losClear(e.hex,h,u.hex)))ret=.5*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h))}else if(ME(e)>0&&!(MO(u)>MO(e)&&dm>=MO(e)))ret=.6*frpm(u)*Math.min(u.mp,dmg(ME(e),e.hex,h))}
+ return g-AIP.risk[u.army]*ret}
+function aiThreat(u,h,f,foes){let t=0;for(const e of foes){const d=dist(e.hex,h);if(F(e)>0&&d-1<=e.t.rng&&inArc(e.hex,h,e.f,e.t.fro)&&(d==1||losClear(e.hex,h,u.hex)))t+=.5*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h));if(ME(e)>0&&d<=e.t.mob+1&&!inArc(h,e.hex,f,u.t.fro))t+=.4*frpm(u)*Math.min(u.mp,ME(e))}return t}
+function aiPos(u,h,f,moved,over,foes){let att=0;
+ if(!over)for(const e of foes){const d=dist(h,e.hex);if(d>u.t.rng+1)continue;if((!moved||u.k=='N')&&fireFrom(u,h,f,e.hex,u.hex))att=Math.max(att,attVal(u,h,e,'fire'));if(d==1&&ME(u)>0&&!(moved&&u.k=='N')&&inArc(h,e.hex,f,u.t.fro))att=Math.max(att,attVal(u,h,e,'melee'))}
+ if(moved)att*=.75;const D=Math.min(...foes.map(e=>dist(h,e.hex))),want='HAP'.includes(u.k)?u.t.rng+1:u.k=='R'?3:1,tb=(T[h]==1||T[h]==2||T[h]==3)&&!'LNC'.includes(u.k)?1.5:0;
+ const tg=(G.aiObj||{})[u.id],ob=tg!=null?-1.5*dist(h,tg)+(h==tg?5:0):0;const ag=AIP.aggr[u.army];return att-(tg!=null?ag/2:ag)*Math.max(0,D-want)-AIP.risk[u.army]*aiThreat(u,h,f,foes)+tb+ob+rnd()*.3}
+function aiObjAssign(a){const out={},own=G.units.filter(u=>u.army==a&&onb(u)&&!u.rt),taken=new Set();
+ for(const o of S.cfg.objs)for(const t of o.hexes){let u=own.find(x=>x.hex==t&&!taken.has(x.id));if(!u)u=own.filter(x=>!taken.has(x.id)&&!'HAP'.includes(x.k)).sort((p,q)=>dist(p.hex,t)-dist(q.hex,t))[0];if(u){taken.add(u.id);out[u.id]=t}}return out}
+function aiMan(a){const foes=G.units.filter(u=>u.army!=a&&onb(u)),out={},claimed=new Set();if(!foes.length)return out;G.aiObj=aiObjAssign(a);
+ for(const u of G.units.filter(x=>x.army==a&&onb(x)&&!x.rt)){const cs=[[['H'],u.hex,u.f,false,false]];for(let f=0;f<6;f++)if(f!=u.f)cs.push([['CF',f],u.hex,f,false,false]);
+  const mv=reach(u).filter(m=>!claimed.has(m.end)).map(m=>({m,c:-((G.aiObj&&G.aiObj[u.id]!=null)?dist(m.end,G.aiObj[u.id]):Math.min(...foes.map(e=>dist(m.end,e.hex))))+.3*(T[m.end]==2||T[m.end]==3)})).sort((x,y)=>y.c-x.c).slice(0,14);
+  for(const{m}of mv)cs.push([['M',m.legs,m.end],m.end,u.f,true,m.over]);
+  let best=cs[0],bs=-1e9;for(const c of cs){const s=aiPos(u,c[1],c[2],c[3],c[4],foes);if(s>bs){bs=s;best=c}}
+  out[u.id]=best[0];if(best[0][0]=='M')claimed.add(best[0][2])}return out}
+function aiCom(a){const foes=G.units.filter(u=>u.army!=a&&onb(u)),out={};
+ for(const u of G.units.filter(x=>x.army==a&&onb(x)&&!x.rt)){let best=['H'],bs=0;
+  for(const o of legalCombatOrders(u)){let s;if(o[0]=='FIRE'||o[0]=='MELEE')s=attVal(u,u.hex,G.by[o[1]],o[0]=='FIRE'?'fire':'melee');else if(o[0]=='CF')s=.9*(aiThreat(u,u.hex,u.f,foes)-aiThreat(u,u.hex,o[1],foes))-.05;else continue;s+=rnd()*.06;if(s>bs){bs=s;best=o}}
+  out[u.id]=best}return out}
+// ===== Claude (LLM) opponent: uses the viewer's own Claude usage via the page 'sample' capability, with copy-paste fallback =====
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RS=`RULES (v0.2 with these house rules). Board 20 columns x 15 rows, hex (col,row), row 1 = north/top. Directions E,NE,NW,W,SW,SE. Neighbours: E(c+1,r) W(c-1,r); odd rows: NE(c,r-1) NW(c-1,r-1) SE(c,r+1) SW(c-1,r+1); even rows: NE(c+1,r-1) NW(c,r-1) SE(c+1,r+1) SW(c,r+1).
+Each turn: MANOEUVRE sub-turn (hold / turn / move) then COMBAT sub-turn (hold / turn / fire / melee). Both sides give orders secretly and simultaneously.
+Move: up to two straight legs (second leg continues or turns 60 degrees), total hexes <= Mobility. Wood and hill cost 2, others 1. Entering a costlier hex with Mobility left is allowed, but the unit may then only Hold in combat. A unit entering a hex next to an enemy stops. Movement is resolved in order of arrival time: a unit enters its k-th hex at time k divided by its Mobility. When units contest a hex, the one that arrives first (the lower time) gets it, then the higher current Manpower, else nobody enters. A unit may enter a hex a friend is leaving at the same moment.
+Facing (moving never changes a unit's facing; only a turn order does): a unit can fire at or melee only enemies inside its frontage arc; an enemy outside that arc cannot hit back. A unit cannot turn and attack in one sub-turn. Cavalry wins by hitting infantry flanks or rear; infantry in front arc beat cavalry charges (higher Morale strikes first in melee).
+Fire: Range = hexes in between (Range 1 reaches distance 2; adjacent targets can also be fired on). Needs a clear line: units, wood, village and hill hexes between block (hills do not block if both stand on hills). A unit that moved this turn cannot fire (lancers can, but lancers cannot fire at an adjacent target). Melee: adjacent enemy in arc; only a unit that chose Melee deals melee damage.
+Damage = Fire or Melee minus 2 if the target is in wood/village/hill (min 0), taken from Manpower. Resolution: turns, then all fire at once, then melee in order of highest Morale. A unit breaks if damage it took this sub-turn >= its Morale: it does nothing more and routs backward for 2 turns. Units flip to weaker reduced stats at low Manpower. Your army loses when its franc losses reach its break percentage of the francs it spent (stated below); destroying or breaking enemy units wins.`;
+function buildPrompt(a){const m=S.sub=='m',A=G.units.filter(onb),mine=A.filter(u=>u.army==a&&!u.rt),foes=A.filter(u=>u.army!=a);G.llmOpts={};
+ const d=u=>`${u.id} ${u.t.n} (${cr(u.hex)}) face ${DN[u.f]} Manpower ${u.mp}/${u.t.mp} Mob ${u.t.mob} Range ${u.t.rng} Fire ${F(u)} Melee ${ME(u)} Morale ${MO(u)} Front ${u.t.fro}${u.fl?' REDUCED':''}${u.rt?' ROUTING':''}${u.over?' OVERSPENT':''}`;
+ const near=h=>foes.length?Math.min(...foes.map(e=>dist(h,e.hex))):0;let rows='';
+ for(let r=1;r<=R;r++){let s='r'+String(r).padStart(2,'0')+(r%2?' ':'  ');for(let c=1;c<=C;c++){const h=idx(c,r),u=unitAt(h);s+=(u?(u.army?u.k.toLowerCase():u.k):'.WVH~='[T[h]])+' '}rows+=s+'\n'}
+ const opt=u=>{if(m){const mv=reach(u).map(x=>({x,c:near(x.end)})).sort((p,q)=>p.c-q.c).slice(0,14).map(p=>p.x);G.llmOpts[u.id]=mv;return 'hold | turn to any facing | move options: '+mv.map((x,i)=>`${i+1}:(${cr(x.end)}) ${x.legs.map(([d,n])=>DN[d]+n).join('+')} ${x.over?' OVERSPENT':''}`).join('; ')}
+  return legalCombatOrders(u).filter(o=>o[0]!='H').map(o=>o[0]=='CF'?'turn '+DN[o[1]]:o[0].toLowerCase()+' '+o[1]+' ('+dmg(o[0]=='FIRE'?F(u):ME(u),u.hex,G.by[o[1]].hex)+' dmg)').join('; ')||'hold only'};
+ return`You are the ${NM[a]} commander in a hex-grid Napoleonic wargame against ${opp()}. Play to win.\n\n${rs()}\n\nBOARD (UPPERCASE letters = Blue army, lowercase = Red army; I line, E elite, R riflemen, H horse artillery, A foot artillery, P positional artillery, L light cavalry, N lancers, C heavy cavalry; . open, W wood, V village, H hill; even rows are drawn shifted half a hex right; columns 1 to 20 left to right):\n${rows}\nFranc losses so far: you ${fl(a).toFixed(0)} (you lose at ${(G.spent[a]*BR(a)).toFixed(0)}), enemy ${fl(1-a).toFixed(0)} (they lose at ${(G.spent[1-a]*BR(1-a)).toFixed(0)}). Turn ${G.turn} of ${S.cfg.tl}. ${vcText()}${reinfText()} You are ${NM[a]}; ${a==0?'your side starts at the top (rows 1-3) and the enemy is to the south':'your side starts at the bottom (rows 13-15) and the enemy is to the north'}.\n\nYOUR UNITS:\n${mine.map(u=>d(u)+'\n   OPTIONS: '+opt(u)).join('\n')}\n\nENEMY UNITS:\n${foes.map(d).join('\n')}\n\nThis is the ${m?'MANOEUVRE':'COMBAT'} sub-turn. Reply with ONLY a JSON object, no other text: {"comment":"one short sentence about your plan","orders":[...]}. Each order is one of ${m?'{"unit":"ID","type":"hold"} | {"unit":"ID","type":"turn","facing":"NE"} | {"unit":"ID","type":"move","option":3} (option number from that unit\'s list)':'{"unit":"ID","type":"hold"} | {"unit":"ID","type":"turn","facing":"NE"} | {"unit":"ID","type":"fire","target":"ENEMYID"} | {"unit":"ID","type":"melee","target":"ENEMYID"} (only choices listed for that unit)'}. Units you do not mention will Hold.`}
+function llmApply(text){const a=S.ai,m=S.sub=='m',out={};let obj;try{obj=JSON.parse(String(text).match(/\{[\s\S]*\}/)[0])}catch(e){return null}
+ for(const it of obj.orders||[]){const u=G.by[it.unit];if(!u||u.army!=a||!onb(u)||u.rt)continue;const t=String(it.type||'').toLowerCase();let o=null;
+  if(t=='hold')o=['H'];else if(t=='turn'){const f=DN.indexOf(String(it.facing).toUpperCase());if(f>=0&&f!=u.f)o=['CF',f]}
+  else if(m&&t=='move'){const op=((G.llmOpts||{})[u.id]||[])[+it.option-1];if(op)o=['M',op.legs,op.end]}
+  else if(!m&&(t=='fire'||t=='melee'))o=[t.toUpperCase(),it.target];
+  if(o&&(m||legal(u,o)))out[u.id]=o}
+ if(obj.comment)S.notes=(S.notes||[]).concat((S.cc?NM[a]+' Claude: ':'Claude: ')+esc(String(obj.comment).slice(0,300)));return out}
+function finishLLM(o){S.ord[S.ai]=o;S.wait=null;S.relay=null;if(S.cc&&S.ai==0){S.ai=1;llmTurn();return}resolve()}
+const rs=()=>S.cfg.stop?RS:RS.replace('A unit entering a hex next to an enemy stops.','A unit may move on through hexes next to enemies without stopping.');
+const opp=()=>S.cc?'an LLM':'a human';
+const ins=()=>S.ins&&S.ins[S.ai]?`\n\nThe person running the game gave you these instructions about how to play. Follow them as far as the rules allow: "${S.ins[S.ai]}"`:'';
+const WAITS={orders:'Claude is planning its orders',buy1:'Claude is choosing its first purchase',buy2:'Claude is choosing its second purchase',deploy:'Claude is deploying its army'},nt=x=>{S.notice=(S.notice||'')+' '+x};
+function viaClaude(kind,p){const base=p,my=SESS;p+=kind=='story'?'':ins();S.relay=null;
+ const fail=(e,why)=>{S.wait=null;S.sw=0;S.relay={kind,p,base,err:why||'Could not get an answer from Claude inside the game ('+esc((e&&e.code)||'error')+(e&&e.message?': '+esc(String(e.message).slice(0,160)):'')+'). This is often temporary, so trying again may work.'};r()};
+ if(kind=='story'?(S.man[0]||S.man[1]):S.man[S.ai]){fail(null,'Copy-and-paste mode is on.');return}
+ if(kind=='story')S.sw=1;else S.wait=(S.cc?NM[S.ai]+': ':'')+WAITS[kind]+'\u2026';r();
+ ask(p).then(t=>{if(my!=SESS)return;let ok=false;try{ok=APPLY[kind](t)}catch(e){console.error(e)}if(!ok)fail({code:'unreadable reply'})},e=>{if(my==SESS)fail(e)})}
+const APPLY={orders:t=>{const o=llmApply(t);if(!o)return false;finishLLM(o);return true},buy1:t=>applyBuy(1,t),buy2:t=>applyBuy(2,t),deploy:t=>applyPlan(t),
+ story:t=>{if(String(t).trim().length<30)return false;S.story=String(t).trim();S.relay=null;S.sw=0;r();return true}};
+function applyBuy(st,t){const c=buyParse(t,st);if(!c)return false;S.buy[S.ai]=c;contBuy(st);return true}
+function contBuy(st){S.wait=null;S.relay=null;
+ if(st==1){S.lock[S.ai]=Object.assign({},S.buy[S.ai]);if(S.cc&&S.ai==0){S.ai=1;llmBuy(1);return}S.ph='reveal';r()}
+ else{if(S.cc&&S.ai==0){S.ai=1;llmBuy(2);return}initGame()}}
+function applyPlan(t){let o;try{o=jx(t)}catch(e){return false}if(!Array.isArray(o.placements))return false;
+ const a=S.ai,Pf=aiPlan(a),P={},F={},used=new Set(G.occ.keys()),zs=zone(a);
+ for(const p of o.placements){const u=G.by[p.unit],h=idx(+p.col,+p.row),f=DN.indexOf(String(p.facing).toUpperCase());if(!u||u.army!=a||!G.rem[a].includes(u)||P[u.id]!=null||!zs.has(h)||used.has(h))continue;used.add(h);P[u.id]=h;if(f>=0)F[u.id]=f}
+ for(const u of G.rem[a])if(P[u.id]==null&&Pf[u.id]!=null&&!used.has(Pf[u.id])){P[u.id]=Pf[u.id];used.add(Pf[u.id])}
+ hn('Claude explains its deployment',o.comment);G.plan[a]=P;G.face[a]=F;S.wait=null;S.relay=null;if(S.dep=='secret')secAIgo();else depNext();return true}
+function relayAI(){const k=S.relay.kind,a=S.ai;S.relay=null;
+ if(k=='orders')finishLLM(S.sub=='m'?aiMan(a):aiCom(a));
+ else if(k=='buy1'){aiBuy(a,S.cfg.hi[a]);nt('The built-in AI chose Claude’s first purchase.');contBuy(1)}
+ else if(k=='buy2'){aiBuy(a,S.cfg.fr[a]);nt('The built-in AI chose Claude’s second purchase.');contBuy(2)}
+ else if(k=='deploy'){G.plan[a]=aiPlan(a);G.face[a]={};nt('The built-in AI deployed Claude’s army.');if(S.dep=='secret')secAIgo();else depNext()}
+ else r()}
+function relayH(){const k=S.relay.kind,nm={orders:'its orders',buy1:'its first purchase',buy2:'its second purchase',deploy:'its deployment',story:'its account of the battle'}[k];
+ return`<h2>${S.cc&&S.relay.kind!='story'?'LLM ('+NM[S.ai]+')':'LLM'}: ${nm} (copy and paste)</h2><div class="card">${S.relay.err}</div><p>1. Copy this prompt into ${S.cc&&S.relay.kind!='story'?'a chat with the LLM that plays '+NM[S.ai]:'a chat with the LLM'} (a fresh chat is best). 2. Paste the reply below.</p><textarea id="pp" readonly rows="7" style="width:100%">${esc(S.relay.p)}</textarea><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('pp').value)">Copy prompt</button><br><textarea id="rp" rows="6" style="width:100%" placeholder="Paste the LLM’s reply here"></textarea><br>${S.relay.err.indexOf('Copy-and-paste mode')<0?'<button onclick="viaClaude(S.relay.kind,S.relay.base)">Try Claude again</button>':''}<button class="pri" onclick="relayGo()">Use this reply</button><button onclick="relayAI()">${k=='story'?'Skip the account':'Let the built-in AI do this instead'}</button>`}
+function relayGo(){const t=document.getElementById('rp').value;let ok=false;try{ok=APPLY[S.relay.kind](t)}catch(e){console.error(e)}if(!ok){S.relay.err='That reply could not be read. Paste the whole reply, including the JSON object.';r()}}
+const llmTurn=()=>viaClaude('orders',buildPrompt(S.ai)),llmBuy=st=>viaClaude('buy'+st,buyPrompt(st)),llmPlan=()=>viaClaude('deploy',deployPrompt(S.ai)),narrate=()=>viaClaude('story',storyPrompt());
+function instrH(){const ls=S.cc?[0,1]:[S.ai];
+ return`<h2>${S.cc?'LLM against LLM':'Playing against an LLM'}</h2><p>${S.cc?'First choose how each LLM is connected, so that different LLMs can play each other whether or not you have Claude usage left. Then, if you like,':'Choose how the LLM is connected, and, if you like,'} write instructions in your own words. Each one is passed to that LLM with every decision: army, deployment and orders. Leave a box empty to let it play normally.</p>${ls.map(a=>`<div class="card"><h3 class="${'NS'[a]}">${S.cc?NM[a]+' LLM':'LLM ('+NM[a]+')'}</h3><b>Connection</b><br><select id="man${a}"><option value="auto">Built-in Claude: automatic requests using your own Claude usage (a copy-and-paste screen appears if a request fails)</option><option value="manual">Copy and paste only: use any LLM in a chat of your own (the game shows each prompt and waits for the reply)</option></select><br><b>Instructions</b> (optional)<br><textarea id="ins${a}" rows="${S.cc?5:7}" style="width:100%;font:inherit" placeholder="Type anything you like. For example: Play like Wellington, using reverse slopes and keeping your reserves hidden. Or: Build an all-cavalry army and charge the flanks. Or: Play stupidly."></textarea></div>`).join('')}${S.cc?'<p>Neither LLM ever sees the other’s instructions or orders. In copy-and-paste mode, the reply must be the JSON object described at the end of each prompt.</p>':''}<button onclick="S.ph='start';r()">Back</button> <button class="pri" onclick="instrGo()">Continue</button>`}
+function instrGo(){for(const a of S.cc?[0,1]:[S.ai]){S.ins[a]=String(document.getElementById('ins'+a).value||'').trim().slice(0,2000);S.man[a]=document.getElementById('man'+a).value=='manual'}
+ openMap()}
+function beginCC(){S.ai=0;S.llm=true;S.cc=true;S.ins=['',''];S.man=[false,false];S.ph='instr';r()}
+function depModeH(){return`<h2>Deployment method</h2><div class="card"><button class="pri" onclick="setDep('alt')">Take turns, one unit at a time, in the open</button><p>The current method: the side with fewer units places first, then you alternate, and everything placed is visible.</p><button class="pri" onclick="setDep('secret')">Each side deploys its whole army at once, in secret</button><p>${S.cc?'Each Claude plans its whole layout without seeing the other, then both armies are revealed together.':S.ai!=null?'You place your whole army while the opponent’s units are hidden. Both armies are revealed together.':'Blue places the whole army while Red looks away, then Red does. Both armies are revealed together.'}</p></div>`}
+function setDep(m){S.dep=m;if(m=='alt'){S.ph='deploy';depNext()}else secStart()}
+function secStart(){S.ph='deploy';if(S.cc){secCC();return}if(S.ai!=null&&!G.secAI){G.secAI=1;if(S.llm){llmPlan();return}G.plan[S.ai]=aiPlan(S.ai);secAIgo();return}secHuman()}
+function secCC(){for(const a of[0,1])if(!G.plan[a]){S.ai=a;llmPlan();return}[0,1].forEach(a=>{while(G.rem[a].length)aiPlace(a)});startBattle()}
+function secAIgo(){if(S.cc){secCC();return}const a=S.ai;while(G.rem[a].length)aiPlace(a);secHuman()}
+function secHuman(){const a=S.ai!=null?1-S.ai:0;S.cur=a;S.hide=1-a;S.df=a?1:4;S.dsel=G.rem[a][0]?G.rem[a][0].id:null;if(S.ai==null)gate(0,'Place your whole army in secret. Your opponent should look away.');else r()}
+function secClick(h){const a=S.cur,o=unitAt(h);if(o&&o.army==a){lift(o);o.hex=null;G.rem[a].push(o);S.dsel=o.id;r();return}
+ const u=G.by[S.dsel];if(!u||!G.rem[a].includes(u)||!zone(a).has(h)||G.occ.has(h))return;put(u,h,S.df);G.rem[a]=G.rem[a].filter(x=>x!==u);S.dsel=G.rem[a][0]?G.rem[a][0].id:null;r()}
+function secDone(){if(G.rem[S.cur].length)return;if(S.net){netSubmit('deploy',G.units.filter(u=>u.army==S.net.me&&u.hex!=null).map(u=>({k:u.k,h:u.hex,f:u.f})));return}if(S.ai!=null||S.cur==1)startBattle();else{S.cur=1;S.hide=0;S.df=1;S.dsel=G.rem[1][0].id;gate(1,'Place your whole army in secret. Your opponent should look away.')}}
+function rosterScript(){const c=S.cfg,o=['MODE place','FRANCS '+c.fr[0]+' '+c.fr[1],'FIRST '+c.lo[0]+'-'+c.hi[0]+' '+c.lo[1]+'-'+c.hi[1],'BREAK '+c.brk[0]+' '+c.brk[1],'TURNS '+c.tl,'STOP '+(c.stop?'ON':'OFF')];
+ if(c.awT)o.push('AUTOWIN '+c.awT+' '+NM[c.awS]);c.objs.forEach(b=>o.push('HOLD '+NM[b.side]+' '+b.turns+' '+b.hexes.map(h=>cr(h)).join(' ')));
+ G.units.forEach(u=>{const h=u.hex!=null?u.hex:u.sh;if(h!=null)o.push('UNIT '+NM[u.army]+' '+u.k+' '+cr(h)+' '+DN[u.f])});(G.reinf||[]).forEach(e=>o.push('REINFORCE '+NM[e.s]+' '+e.k+' '+cr(e.h)+' '+DN[e.f]+' '+e.t+' '+(e.b=='c'?'C':'M')));return o.join('\n')}
+const rosterBox=()=>S.rosterTxt?`<details class="card"><summary>Save this battle: exact roster and start positions as a script, plus the map</summary><p>Paste the script into the setup screen’s script box (and the coordinates into the map screen) to replay it.</p><textarea readonly rows="8" style="width:100%;font:12px monospace">${esc(S.rosterTxt)}</textarea><textarea readonly rows="6" style="width:100%;font:12px monospace">${esc(expMap())}</textarea></details>`:'';
+function startBattle(){S.hide=null;S.cfg.objs.forEach(o=>o.cnt=0);S.hist=[{lab:'Deployment (positions at the start)',lines:G.units.map(u=>u.id+' '+u.t.n+' at ('+cr(u.hex!=null?u.hex:u.sh)+')'+(u.des?' (placed on a river hex: destroyed at the start)':''))}];S.rosterTxt=rosterScript();G.turn=1;S.sub='m';startTurn();doArrivals();S.ph='orders';S.sel=null;startOrders()}
+async function ask(p){const sm=window.claude&&await window.claude.use('sample');if(!sm)throw{code:'unavailable'};return(await sm(p,{modelTier:'default',cache:false})).text}
+const jx=t=>JSON.parse(String(t).match(/\{[\s\S]*\}/)[0]),hn=(lab,c)=>(S.hist=S.hist||[]).push({lab,lines:[esc(String(c||'').slice(0,300))]});
+function buyPrompt(stage){const a=S.ai,h=1-a,tb=TL.split('').map(k=>{const y=TY[k];return`${k} = ${y.n}: ${y.fr} francs, Manpower ${y.mp}, Mobility ${y.mob}, Range ${y.rng}, Fire ${y.fi}, Melee ${y.me}, Morale ${y.mo}, Frontage ${y.fro}; reduced side Fire ${y.rf} Melee ${y.rm} Morale ${y.rmo} (flips at Manpower <= ${y.fl})`}).join('\n');
+ const lt=TL.split('').reduce((s,k)=>s+(S.lock[a][k]||0)*TY[k].fr,0);
+ return`You are choosing your army for a hex-grid Napoleonic wargame against ${opp()}. Your budget is ${S.cfg.fr[a]} francs (the opponent's is ${S.cfg.fr[h]}). Your army loses when its franc losses reach ${S.cfg.brk[a]}% of the francs it spent (the opponent's: ${S.cfg.brk[h]}%). ${vcText()} ${stage==1?'FIRST PURCHASE: spend between ${S.cfg.lo[a]} and ${S.cfg.hi[a]} francs in total now. The opponent will see this list before the second purchase.':`SECOND PURCHASE: you already bought ${list(a,1)} (${lt} francs). Your opponent's first purchase was: ${list(h,1)}. Now choose your FINAL army: counts must be at least what you already bought, and the total at most ${S.cfg.fr[a]} francs.`}\n\n${rs()}\n\nUNIT TYPES:\n${tb}\n\nReply with ONLY JSON: {"comment":"one short sentence on your strategy","buy":{"I":4,"E":1}} where buy gives the TOTAL number of each type letter in your army${stage==2?' (including the first purchase)':''}. Omit types you do not want.`}
+function buyParse(t,stage){let o;try{o=jx(t)}catch(e){return null}const b=o.buy||{},c={};let tt=0;for(const k of TL){const n=Math.floor(+b[k]||0);if(n<0)return null;if(n){c[k]=n;tt+=n*TY[k].fr}}
+ hn('Claude explains its '+(stage==1?'first':'second')+' purchase',o.comment);if(stage==1)return tt>=S.cfg.lo[S.ai]&&tt<=S.cfg.hi[S.ai]?c:null;const lk=S.lock[S.ai];for(const k of TL)if((c[k]||0)<(lk[k]||0))return null;return tt<=S.cfg.fr[S.ai]?c:null}
+function deployPrompt(a){const rw=a?[13,14,15]:[1,2,3],us=G.rem[a],rowH=r=>{let s='';for(let c=1;c<=C;c++){const h=idx(c,r),u=unitAt(h);s+=u?(u.army?u.k.toLowerCase():u.k):'.WVH~='[T[h]]}return'row '+String(r).padStart(2)+': '+s};
+ return`You are the ${NM[a]} commander deploying your army in a hex-grid Napoleonic wargame against ${opp()}. Place every one of your units in your deployment zone (rows ${rw.join(', ')}; columns 1 to 20), one unit per hex, not on an occupied hex. Terrain key: . open, W wood, V village, H hill; letters are units already placed (UPPERCASE Blue, lowercase Red).\n\n${rs()}\n\nYOUR ZONE (columns 1 to 20, left to right):\n${rw.map(rowH).join('\n')}\n\nENEMY UNITS ALREADY PLACED: ${G.units.filter(u=>u.army!=a&&u.hex!=null).map(u=>u.id+' '+u.t.n+' at ('+cr(u.hex)+')').join('; ')||'none yet'}\n\nYOUR UNITS TO PLACE:\n${us.map(u=>`${u.id} ${u.t.n}: Manpower ${u.mp}, Mobility ${u.t.mob}, Range ${u.t.rng}, Fire ${u.t.fi}, Melee ${u.t.me}, Morale ${u.t.mo}, Frontage ${u.t.fro}`).join('\n')}\n\nThe enemy is to the ${a?'north':'south'}, so face ${a?'NE or NW':'SW or SE'} (the facing points the unit's front arc). Hills and villages protect the unit standing on them (attackers lose 2 damage); woods, villages and hills all protect the unit standing on them equally, and woods cost 2 Mobility to enter. Reply with ONLY JSON: {"comment":"one short sentence about your plan","placements":[{"unit":"ID","col":10,"row":${rw[a?0:2]},"facing":"${a?'NE':'SW'}"}]} with one entry per unit.`}
+function storyPrompt(){const arm=a=>TL.split('').filter(k=>S.buy[a][k]).map(k=>S.buy[a][k]+' '+TY[k].n).join(', ');
+ let lg=(S.hist||[]).map(x=>(x.lab||'Turn '+x.t+' '+(x.s=='m'?'manoeuvre':'combat'))+':\n'+x.lines.join('\n')).join('\n');if(lg.length>16000)lg=lg.slice(0,3500)+'\n[...middle of the log omitted...]\n'+lg.slice(-12500);
+ return`Below is the log of a two-player hex-grid Napoleonic wargame (no dice; every result comes from unit stats and positions). ${NM[0]} army: ${arm(0)}. ${NM[1]} army: ${arm(1)}. Result: ${S.out.w<0?'a draw':NM[S.out.w]+' won'} (${S.out.why}). Franc losses: ${NM[0]} ${fl(0).toFixed(0)} of ${G.spent[0]} spent, ${NM[1]} ${fl(1).toFixed(0)} of ${G.spent[1]} spent.${S.ins&&S.ins.some(x=>x)?'\n\nInstructions the human gave the Claude players: '+[0,1].filter(a=>S.ins[a]).map(a=>NM[a]+': \"'+S.ins[a]+'\"').join('; ')+'.':''}\n\nLOG:\n${lg}\n\nWrite an account of the course of the battle in your own words, as a vivid but accurate military narrative of 4 to 6 short paragraphs. Cover the deployment, the opening moves, the turning points and how the battle ended. Rely only on the log and do not invent events that contradict it. Plain text only, no headings, no lists, no JSON.`}
+function logText(){return(S.hist||[]).map(x=>(x.lab||'Turn '+x.t+' '+(x.s=='m'?'manoeuvre':'combat'))+':\n'+x.lines.join('\n')).join('\n\n').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')}
+function logH(){return S.showLog?'<div class="card log" style="max-height:340px">'+(S.hist||[]).map(x=>'<b>'+(x.lab||'Turn '+x.t+' '+(x.s=='m'?'manoeuvre':'combat'))+'</b><br>'+(x.lines.join('<br>')||'<i>nothing happened</i>')).join('<hr>')+'</div><details><summary>Copy the log as plain text</summary><textarea readonly rows="8" style="width:100%;font:12px monospace">'+esc(logText())+'</textarea></details>':''}
+function storyH(){const lg='<p><button onclick="S.showLog=!S.showLog;r()">'+(S.showLog?'Hide':'Show')+' the battle log</button></p>'+logH();
+ if(S.sw)return'<p>Claude is writing its account of the battle\u2026</p>'+lg;
+ if(S.story)return'<h3>The battle, in Claude’s words</h3>'+S.story.split(/\n+/).map(p=>'<p>'+esc(p)+'</p>').join('')+lg;
+ return'<button onclick="narrate()">'+(S.cc&&(S.man[0]||S.man[1])?'Get an account of the battle written (optional)':'Ask Claude to describe the battle (optional)')+'</button> <small>Uses your own Claude usage, or copy and paste.</small>'+lg}
+// ===== map editor, battle setup, scenarios and victory conditions =====
+const TCH=['.','W','V','H','~','='],TNM=['Open','Wood','Village','Hill','River','Bridge'],BR=a=>S.cfg.brk[a]/100;
+const m1=a=>`Build your first army (${S.cfg.lo[a]} to ${S.cfg.hi[a]} francs).`,m2=a=>`Spend the rest of your budget (up to ${S.cfg.fr[a]} total).`;
+const vcText=()=>{const c=S.cfg;let t=`The battle ends at turn ${c.tl} (the side that inflicted more franc loss wins).`;if(c.awT)t+=` If nobody has won by the end of turn ${c.awT}, ${NM[c.awS]} wins automatically.`;for(const o of c.objs)t+=` ${NM[o.side]} wins automatically if it has a unit on each of ${o.hexes.map(h=>'('+cr(h)+')').join(' and ')} at the same time for ${o.turns} turn(s) in a row (checked at the end of each turn).`;return t};
+const objH=i=>{const o=(S.cfg.objs||[]).find(o=>o.hexes.includes(i));return o?`<polygon points="${PTS[i]}" fill="none" stroke="${col(o.side)}" stroke-width="4" stroke-dasharray="6 4"/><text x="${px(i)}" y="${py(i)+4}" font-size="13" font-weight="700" text-anchor="middle" fill="${col(o.side)}">\u2605</text>`:''};
+const objStatus=()=>(S.cfg.objs||[]).map(o=>` \u00b7 <span class="${'NS'[o.side]}">\u2605 ${NM[o.side]} holds ${o.cnt||0}/${o.turns}</span>`).join('');
+function expMap(){const out=['NAME '+(S.mapName||'Custom map')];for(const t of[3,1,2,4,5])for(let r=1;r<=R;r++){const cs=[];for(let c=1;c<=C;c++)if(T[idx(c,r)]==t)cs.push(c);if(!cs.length)continue;
+  const runs=[];let a=cs[0],b=a;for(const c of cs.slice(1)){if(c==b+1)b=c;else{runs.push(a==b?a:a+'-'+b);a=b=c}}runs.push(a==b?a:a+'-'+b);out.push(TCH[t]+' '+r+': '+runs.join(' '))}return out.join('\n')}
+function parseMap(txt){const t=new Array(N).fill(0);let name=null,n=0;const ls=String(txt).split('\n').map(x=>x.trim()).filter(x=>x&&x[0]!='#'),gr=ls.filter(l=>/^[.WVH~=]{20}$/.test(l));
+ if(gr.length>=R){for(let r=0;r<R;r++)for(let c=0;c<C;c++)t[idx(c+1,r+1)]=TC[gr[r][c]];return{t,name:null}}
+ for(const l of ls){let m=l.match(/^NAME\s+(.*)$/i);if(m){name=m[1];continue}
+  m=l.match(/^([WVH~=])\s*(\d+)?\s*:\s*(.+)$/i);if(!m)continue;const ch=TC[m[1].toUpperCase()];
+  if(m[2]){const rw=+m[2];if(rw<1||rw>R)continue;for(const tk of m[3].split(/[\s,]+/)){const q=tk.match(/^(\d+)(?:-(\d+))?$/);if(!q)continue;for(let c=+q[1];c<=+(q[2]||q[1]);c++)if(c>=1&&c<=C){t[idx(c,rw)]=ch;n++}}}
+  else for(const q of m[3].matchAll(/(\d+)\s*,\s*(\d+)/g)){const c=+q[1],rw=+q[2];if(c>=1&&c<=C&&rw>=1&&rw<=R){t[idx(c,rw)]=ch;n++}}}
+ return n?{t,name}:null}
+function openMap(){G={occ:new Map(),units:[],by:{},log:[]};S.sel=null;S.brush=S.brush||0;S.msg='';S.ph='map';r()}
+const saveName=()=>{const e=document.getElementById('mname');if(e&&e.value)S.mapName=e.value};
+function mapSet(t,name){saveName();T.splice(0,N,...t);if(name)S.mapName=name;S.msg='';r()}
+function mapMirror(){saveName();for(let rw=1;rw<=7;rw++)for(let c=1;c<=C;c++)T[idx(c,16-rw)]=T[idx(c,rw)];S.msg='';r()}
+function mapLoad(){saveName();const m=parseMap(document.getElementById('mtx').value);if(!m){S.msg='Those coordinates could not be read.';r();return}mapSet(m.t,m.name)}
+function mapBack(){saveName();S.msg='';S.ph=S.devRet?'dev':(S.llm?'instr':'start');r()}
+const GAMEPH=['buy1','buy2','reveal','depmode','deploy','orders','result','scn'];
+function goMenu(force){if(!force&&GAMEPH.includes(S.ph)){S.cm=1;r();return}SESS++;if(S.sim)S.sim.cancel=true;S.anim=false;S.fa=null;fresh();r()}
+function menuBar(){if(['start','dev','end'].includes(S.ph))return'';return netPanel()+(S.cm?'<div class="card" style="background:#fde68a;color:#111"><b>Abandon this game and return to the main menu?</b> <button onclick="goMenu(true)">Yes, abandon it</button> <button onclick="S.cm=0;r()">No, keep playing</button></div>':'<div style="margin-bottom:4px"><button onclick="goMenu()">\u2630 Main menu</button></div>')}
+function mapDone(){saveName();S.msg='';S.ph=S.devRet?'dev':'setup';r()}
+function mapH(){return`<h2>Map</h2><p>Name: <input id="mname" value="${esc(S.mapName||'')}"> Click a hex to paint it with the selected terrain. Deployment zones are rows 1-3 (Blue) and rows 13-15 (Red).</p><div class="row"><div class="main">${boardH()}</div><div class="side"><div class="card">Terrain: ${TNM.map((n,i)=>`<button style="${S.brush==i?'background:var(--ac);color:#fff':''}" onclick="S.brush=${i};r()">${n}</button>`).join('')}</div><div class="card"><button onclick="mapSet(SYM0.slice(),'Symmetrical Waterloo')">Load Symmetrical Waterloo</button><button onclick="mapSet(new Array(N).fill(0),'Blank map')">Blank map</button><button onclick="mapMirror()">Mirror north half onto south</button></div><div class="card"><b>Coordinates (copy, or paste your own)</b><br><small>Lines like “H 3: 2-16 18” (terrain letter, row, columns) or “H: 2,3 3,3”. H hill, W wood, V village, ~ river, = bridge. A 15-line grid of 20 characters also works.</small><textarea id="mtx" rows="9" style="width:100%;font:12px monospace">${esc(expMap())}</textarea><button onclick="mapLoad()">Load pasted coordinates</button>${S.msg?'<p>'+S.msg+'</p>':''}</div><button onclick="mapBack()">Back</button> <button class="pri" onclick="mapDone()">Continue</button></div></div>`}
+const parseHexes=str=>[...String(str).matchAll(/(\d+)\s*,\s*(\d+)/g)].map(m=>[+m[1],+m[2]]).filter(([c,rw])=>c>=1&&c<=C&&rw>=1&&rw<=R).map(([c,rw])=>idx(c,rw));
+function exportScript(){const c=S.cfg,o=[`MODE ${c.mode}`,`FRANCS ${c.fr[0]} ${c.fr[1]}`,`FIRST ${c.lo[0]}-${c.hi[0]} ${c.lo[1]}-${c.hi[1]}`,`BREAK ${c.brk[0]} ${c.brk[1]}`,`TURNS ${c.tl}`,`STOP ${c.stop?'ON':'OFF'}`];
+ if(c.awT)o.push(`AUTOWIN ${c.awT} ${NM[c.awS]}`);c.objs.forEach(b=>o.push(`HOLD ${NM[b.side]} ${b.turns} ${b.hexes.map(h=>cr(h)).join(' ')}`));S.sc.forEach(e=>o.push(e.t!=null?`REINFORCE ${NM[e.s]} ${e.k} ${cr(e.h)} ${DN[e.f]} ${e.t} ${e.b=='c'?'C':'M'}`:`UNIT ${NM[e.s]} ${e.k} ${cr(e.h)} ${DN[e.f]}`));return o.join('\n')}
+function loadScript(txt){const c=dcfg(),sc=[];let ok=0;const sd=x=>/^(r|s)/i.test(x||'')?1:0;
+ for(const raw of String(txt).split('\n')){const l=raw.trim();if(!l||l[0]=='#')continue;const w=l.split(/\s+/),k=w[0].toUpperCase();
+  if(k=='MODE'){c.mode=/place|scen/i.test(w[1]||'')?'place':'buy';ok++}
+  else if(k=='FRANCS'){c.fr=[+w[1]||700,+w[2]||+w[1]||700];ok++}
+  else if(k=='FIRST'){const f=x=>{const m=String(x).match(/(\d+)\D+(\d+)/);return m?[+m[1],+m[2]]:null},a=f(w[1]),b=f(w[2])||a;if(a){c.lo=[a[0],b[0]];c.hi=[a[1],b[1]]}ok++}
+  else if(k=='BREAK'){c.brk=[+w[1]||45,+w[2]||+w[1]||45];ok++}
+  else if(k=='TURNS'){c.tl=+w[1]||15;ok++}
+  else if(k=='STOP'){c.stop=!/^(off|no|0|false)/i.test(w[1]||'on');ok++}
+  else if(k=='AUTOWIN'){c.awT=+w[1]||0;c.awS=sd(w[2]);ok++}
+  else if(k=='HOLD'){const hx=parseHexes(w.slice(3).join(' '));if(hx.length)c.objs.push({side:sd(w[1]),turns:Math.max(1,+w[2]||1),hexes:hx,cnt:0});ok++}
+  else if(k=='REINFORCE'||k=='REIN'){const m=(w[3]||'').match(/(\d+)\D+(\d+)/),f=DN.indexOf((w[4]||'').toUpperCase()),t=(w[2]||'').toUpperCase(),tn=parseInt(w[5]);
+   if(m&&TY[t]&&tn>=1&&+m[1]>=1&&+m[1]<=C&&+m[2]>=1&&+m[2]<=R){sc.push({s:sd(w[1]),k:t,h:idx(+m[1],+m[2]),f:f<0?0:f,t:tn,b:/^c/i.test(w[6]||'')?'c':'m'});ok++}}
+  else if(k=='UNIT'){const m=(w[3]||'').match(/(\d+)\D+(\d+)/),f=DN.indexOf((w[4]||'').toUpperCase()),t=(w[2]||'').toUpperCase();
+   if(m&&TY[t]&&+m[1]>=1&&+m[1]<=C&&+m[2]>=1&&+m[2]<=R){const h=idx(+m[1],+m[2]);if(!sc.some(e=>e.h==h&&e.t==null)){sc.push({s:sd(w[1]),k:t,h,f:f<0?0:f});ok++}}}}
+ if(!ok)return false;S.cfg=c;S.sc=sc;return true}
+function readCfg(){const g=id=>{const e=document.getElementById(id);return e?String(e.value):''},n=(id,d,mn)=>{const v=parseInt(g(id));return isNaN(v)?d:Math.max(mn==null?0:mn,v)},c=S.cfg;
+ c.mode=g('md')=='place'?'place':'buy';
+ for(const a of[0,1]){c.fr[a]=n('fr'+a,c.fr[a],1);c.lo[a]=Math.min(n('lo'+a,c.lo[a]),c.fr[a]);c.hi[a]=Math.min(Math.max(n('hi'+a,c.hi[a]),c.lo[a]),c.fr[a]);c.brk[a]=Math.min(100,n('br'+a,c.brk[a],1))}
+ c.stop=g('stp')!='0';c.tl=n('tl',c.tl,1);c.awT=n('awT',c.awT,0);c.awS=g('awS')=='1'?1:0;c.objs=[];
+ for(let i=0;i<3;i++){const hx=parseHexes(g('oh'+i));if(hx.length)c.objs.push({side:g('os'+i)=='1'?1:0,hexes:hx,turns:n('ot'+i,1,1),cnt:0})}}
+function setupH(){const c=S.cfg,num=(id,v,w)=>`<input id="${id}" type="number" value="${v}" style="width:${w||74}px">`,sel=(id,v)=>`<select id="${id}"><option value="0" ${v==0?'selected':''}>Blue</option><option value="1" ${v==1?'selected':''}>Red</option></select>`;
+ return`<h2>Battle setup</h2>${S.msg?'<p><b>'+S.msg+'</b></p>':''}<div class="card"><b>How are the armies made?</b> <select id="md"><option value="buy" ${c.mode=='buy'?'selected':''}>Buy units with francs</option><option value="place" ${c.mode=='place'?'selected':''}>Place specific units on the map (scenario)</option></select></div>
+<div class="card sc"><b>Francs</b> (when buying; the first round must be spent between the minimum and maximum, the rest in the second round)<table><tr><th></th><th>Francs</th><th>First round min</th><th>First round max</th><th>Army breaks at % of francs spent lost</th></tr>${[0,1].map(a=>`<tr><td class="${'NS'[a]}">${NM[a]}</td><td>${num('fr'+a,c.fr[a])}</td><td>${num('lo'+a,c.lo[a])}</td><td>${num('hi'+a,c.hi[a])}</td><td>${num('br'+a,c.brk[a],60)}</td></tr>`).join('')}</table></div>
+<div class="card"><b>Time limits</b><br>Turn limit: ${num('tl',c.tl,60)} (the side that inflicted more franc loss then wins)<br>If nobody has won by the end of turn ${num('awT',c.awT,60)} (0 = off), ${sel('awS',c.awS)} wins automatically.</div>
+<div class="card"><b>Movement rule</b> <select id="stp"><option value="1" ${c.stop?'selected':''}>A unit that enters a hex next to an enemy must stop there (standard)</option><option value="0" ${c.stop?'':'selected'}>Units may move on past enemies without stopping</option></select></div>
+<div class="card"><b>Objectives</b> (up to three): a side wins automatically if it has a unit on every listed hex at the same time for the stated number of turns in a row. Hexes as “col,row” pairs, for example 10,8 11,8.<table>${[0,1,2].map(i=>{const o=c.objs[i];return`<tr><td>${sel('os'+i,o?o.side:0)}</td><td><input id="oh${i}" value="${o?o.hexes.map(h=>cr(h)).join(' '):''}" style="width:180px"></td><td>for ${num('ot'+i,o?o.turns:1,56)} turn(s)</td></tr>`}).join('')}</table></div>
+<div class="card"><b>Scenario script</b> (copy it to keep a scenario, or paste one and load it; it covers the settings above and any placed units)<textarea id="scr" rows="8" style="width:100%;font:12px monospace">${esc(exportScript())}</textarea><button onclick="setupLoad()">Load pasted script</button><button onclick="readCfg();r()">Refresh script from the fields above</button></div>
+<button onclick="S.ph='map';r()">Back to map</button> <button class="pri" onclick="setupGo()">Continue</button>`}
+function setupLoad(){S.msg=loadScript(document.getElementById('scr').value)?'Script loaded.':'That script could not be read.';r()}
+function setupGo(){readCfg();S.msg='';if(S.cfg.mode=='place')openScenario();else if(S.net&&S.net.host&&!S.net.sent)netShowSetup(startBuying);else startBuying()}
+function startBuying(){S.ph='buy1';if(S.net){S.cur=S.net.me;r();return}if(S.cc){S.ai=0;llmBuy(1);return}S.cur=S.ai==null?0:1-S.ai;if(S.ai==null)gate(0,m1(0));else r()}
+function mkUnit(a,k,id){const t=TY[k];return{id,army:a,k,t,hex:null,f:0,mp:t.mp,fl:false,alive:true,des:false,rt:false,rr:0,off:false,last:null,moved:false,over:false,dsub:0,dstep:0,brk:false}}
+function scBuild(start){G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],plan:[null,null],face:[null,null],placer:0,secAI:0,reinf:[],cn:[{},{}]};const sl=S.scSlot;
+ S.sc.forEach((e,i)=>{if(start&&e.t!=null){G.reinf.push(Object.assign({},e));return}
+  const cn=G.cn[e.s];cn[e.k]=(cn[e.k]||0)+1;const u=mkUnit(e.s,e.k,'BR'[e.s]+e.k+cn[e.k]);u.ix=i;G.units.push(u);G.by[u.id]=u;
+  if(start||e.t==null||(sl&&e.t==sl.t&&e.b==sl.b))put(u,e.h,e.f)});
+ G.reinf.sort((a,b)=>a.t-b.t||(a.b=='c')-(b.b=='c'));G.units.sort((a,b)=>a.army-b.army);G.spent=[0,1].map(a=>G.units.filter(u=>u.army==a).reduce((s,u)=>s+u.t.fr,0));const su=G.units.find(u=>u.ix===S.scSel);S.sel=su?su.id:null}
+function openScenario(){S.scSide=0;S.scType='I';S.scF=4;S.scSel=null;S.msg='';S.ph='scn';r()}
+const slotEq=(e,sl)=>sl?(e.t==sl.t&&e.b==sl.b):e.t==null;
+function scClick(h){if(T[h]==4)return;const hit=occ(h).find(u=>u.ix!=null&&slotEq(S.sc[u.ix],S.scSlot));if(hit){S.scSel=hit.ix;S.scSide=hit.army;r();return}const e={s:S.scSide,k:S.scType,h,f:S.scF};if(S.scSlot){e.t=S.scSlot.t;e.b=S.scSlot.b}S.sc.push(e);S.scSel=S.sc.length-1;r()}
+function setSlot(){const el=id=>document.getElementById(id),k=el('arrk')?el('arrk').value:'0';if(k=='1'){const t0=el('arrt'),b0=el('arrb');S.scSlot={t:Math.max(1,parseInt(t0&&t0.value)||(S.scSlot?S.scSlot.t:1)),b:b0&&b0.value=='c'?'c':'m'}}else S.scSlot=null;S.scSel=null;r()}
+function scApplyArr(){const e=S.sc[S.scSel];if(!e)return;if(S.scSlot){e.t=S.scSlot.t;e.b=S.scSlot.b}else{delete e.t;delete e.b}r()}
+function scPick(i){const e=S.sc[i];S.scSlot=e.t!=null?{t:e.t,b:e.b}:null;S.scSel=i;S.scSide=e.s;r()}
+function nearestFree(h0){let best=null,bd=1e9;for(let h=0;h<N;h++){if(G.occ.has(h)||T[h]==4)continue;const d=dist(h0,h);if(d<bd){best=h;bd=d}}return best}
+function arrivals(sub){if(!G.reinf||!G.reinf.length)return[];const due=G.reinf.filter(e=>e.t==G.turn&&e.b==sub),ln=[];if(!due.length)return ln;G.reinf=G.reinf.filter(e=>!due.includes(e));
+ for(const e of due){const c=G.cn[e.s];c[e.k]=(c[e.k]||0)+1;const u=mkUnit(e.s,e.k,'BR'[e.s]+e.k+c[e.k]);G.units.push(u);G.by[u.id]=u;G.spent[e.s]+=u.t.fr;
+  if(T[e.h]==4){u.sh=e.h;destroy(u);ln.push(NM[e.s]+' reinforcement '+u.id+' ('+u.t.n+') was due on a river hex at ('+cr(e.h)+') and is destroyed');continue}
+  const h=G.occ.has(e.h)?nearestFree(e.h):e.h;put(u,h,e.f);ln.push(NM[e.s]+' reinforcement '+u.id+' ('+u.t.n+') arrives at ('+cr(h)+')'+(h!=e.h?', because ('+cr(e.h)+') was occupied':''))}
+ return ln}
+function doArrivals(){S.arr=arrivals(S.sub);if(S.arr.length)(S.hist=S.hist||[]).push({lab:'Reinforcements, turn '+G.turn+(S.sub=='m'?' manoeuvre':' combat'),lines:S.arr.slice()})}
+const reinfText=()=>{const p=G.reinf||[];return p.length?' Scheduled reinforcements (they appear at the start of the named sub-turn, before orders): '+p.map(e=>NM[e.s]+' '+TY[e.k].n+' at ('+cr(e.h)+') facing '+DN[e.f]+', turn '+e.t+' '+(e.b=='c'?'combat':'manoeuvre')).join('; ')+'.':''};
+const rfH=i=>{const es=(S.ph=='scn'?S.sc.filter(e=>e.t!=null):(G.reinf||[])).filter(e=>e.h==i);return es.length?`<polygon points="${PTS[i]}" fill="none" stroke="${col(es[0].s)}" stroke-width="3" stroke-dasharray="2 5"/><text x="${px(i)}" y="${py(i)+30}" font-size="10" font-weight="800" text-anchor="middle" fill="${col(es[0].s)}" stroke="#fff" stroke-width="2.5" paint-order="stroke">${es.map(e=>'T'+e.t+(e.b=='c'?'C':'M')).join(' ')}</text>`:''};
+function scFace(f){S.scF=f;if(S.scSel!=null&&S.sc[S.scSel])S.sc[S.scSel].f=f;r()}
+function scDel(){if(S.scSel!=null)S.sc.splice(S.scSel,1);S.scSel=null;r()}
+function scStart(){if(!S.sc.some(e=>e.s==0&&e.t==null)||!S.sc.some(e=>e.s==1&&e.t==null)){S.msg='Each side needs at least one unit at the start of the battle.';r();return}if(S.net&&S.net.host&&!S.net.sent){netShowSetup(scStart);return}S.msg='';scBuild(true);G.units.forEach(u=>{if(T[u.hex]==4){u.sh=u.hex;destroy(u)}});S.buy=[{},{}];S.sc.forEach(e=>S.buy[e.s][e.k]=(S.buy[e.s][e.k]||0)+1);S.lock=[Object.assign({},S.buy[0]),Object.assign({},S.buy[1])];startBattle()}
+function scH(){const sel=S.sel&&G.by[S.sel],sl=S.scSlot,b=(on,x)=>`style="${on?'background:var(--ac);color:#fff':''}" ${x}`,fr=(a,rf)=>S.sc.filter(e=>e.s==a&&((e.t!=null)==rf)).reduce((q,e)=>q+TY[e.k].fr,0),cnt2=(a,rf)=>S.sc.filter(e=>e.s==a&&((e.t!=null)==rf)).length,
+ rl=S.sc.map((e,i)=>({e,i})).filter(x=>x.e.t!=null).sort((p,q)=>p.e.t-q.e.t||(p.e.b=='c')-(q.e.b=='c'));
+ return`<h2>Place specific units</h2><div class="row"><div class="main">${boardH()}</div><div class="side"><div class="card">Side: ${[0,1].map(a=>`<button ${b(S.scSide==a,`onclick="S.scSide=${a};S.scF=${a?1:4};r()"`)}>${NM[a]}</button>`).join('')}<br>Unit: ${TL.split('').map(k=>`<button ${b(S.scType==k,`onclick="S.scType='${k}';r()"`)}>${icon(k,S.scSide)} ${k}</button>`).join('')}<br>Facing (new units, or the selected unit): ${[0,1,2,3,4,5].map(f=>`<button ${b(S.scF==f,`onclick="scFace(${f})"`)}>${DN[f]}</button>`).join('')}<br><small>Click an empty hex to place the chosen unit. Click a unit to select it, then change its facing or remove it. Arcs show for the selected unit. A script can also put units on river hexes; those units are destroyed on arrival.</small></div>
+<div class="card"><b>When do new units arrive?</b><br><select id="arrk" onchange="setSlot()"><option value="0" ${sl?'':'selected'}>At the start of the battle</option><option value="1" ${sl?'selected':''}>As a reinforcement</option></select>${sl?` turn <input id="arrt" type="number" min="1" value="${sl.t}" style="width:56px" onchange="setSlot()"> <select id="arrb" onchange="setSlot()"><option value="m" ${sl.b=='m'?'selected':''}>manoeuvre sub-turn</option><option value="c" ${sl.b=='c'?'selected':''}>combat sub-turn</option></select>`:''}<br><button onclick="scApplyArr()" ${S.scSel==null?'disabled':''}>Give the selected unit this arrival</button><br><small>The board shows the units that start the battle plus the arrivals for the slot chosen here; every reinforcement is listed below and marked on the board (T3M = turn 3, manoeuvre). Reinforcements appear before orders are given in that sub-turn. If their hex is occupied they take the nearest free hex.</small></div>
+${sel?statsH(sel)+'<div class="card"><button onclick="scDel()">Remove selected unit</button></div>':''}<div class="card">${[0,1].map(a=>`<b class="${'NS'[a]}">${NM[a]}</b>: ${cnt2(a,false)} units at the start (${fr(a,false)} francs)${cnt2(a,true)?`, plus ${cnt2(a,true)} reinforcements (${fr(a,true)} francs)`:''}`).join('<br>')}${S.msg?'<p><b>'+S.msg+'</b></p>':''}</div>
+${rl.length?`<div class="card sc"><b>Reinforcement schedule</b><table><tr><th>Arrives</th><th>Side</th><th>Unit</th><th>Hex</th><th>Facing</th></tr>${rl.map(x=>`<tr onclick="scPick(${x.i})" class="${S.scSel==x.i?'sel':''}"><td>turn ${x.e.t}, ${x.e.b=='c'?'combat':'manoeuvre'}</td><td class="${'NS'[x.e.s]}">${NM[x.e.s]}</td><td>${icon(x.e.k,x.e.s)} ${TY[x.e.k].n}</td><td>${cr(x.e.h)}</td><td>${DN[x.e.f]}</td></tr>`).join('')}</table></div>`:''}
+<button onclick="S.sc=[];S.scSel=null;r()">Clear all units</button><button onclick="S.ph='setup';r()">Back to setup</button><button class="pri" onclick="scStart()">Start the battle</button></div></div>${rosterH()}`}
+// ===== battle animation (capped) and victory sign =====
+const SP=[0.03125,0.0625,0.125,0.25,0.5,1,1.5,2,3];
+const spI=()=>Math.max(0,SP.indexOf(S.speed||1));
+function setSpd(i){i=Math.max(0,Math.min(SP.length-1,Math.round(i)));S.speed=SP[i];document.querySelectorAll('.spv').forEach(e=>e.textContent=S.speed+'\u00d7');document.querySelectorAll('.spr').forEach(e=>{e.value=i})}
+const speedH=()=>`<span style="white-space:nowrap"><button onclick="setSpd(spI()-1)" title="slower">\u25c0</button><input class="spr" type="range" min="0" max="${SP.length-1}" step="1" value="${spI()}" style="width:140px;vertical-align:middle" oninput="setSpd(+this.value)"><button onclick="setSpd(spI()+1)" title="faster">\u25b6</button> <b class="spv">${S.speed||1}\u00d7</b></span>`;
+const cpU=u=>({id:u.id,army:u.army,k:u.k,t:u.t,hex:u.hex,f:u.f,mp:u.mp,fl:u.fl,rt:u.rt,alive:u.alive});
+function recSnap(lab,hits){if(!G.rec)return;const us=G.units.map(cpU),sig=us.map(u=>u.hex+'/'+u.f+'/'+u.mp+'/'+u.fl+'/'+u.rt+'/'+u.alive).join('|'),l=G.rec[G.rec.length-1];if(l&&l.sig==sig&&!(hits&&hits.length))return;G.rec.push({u:us,sig,hits:hits||[],lab:lab||''})}
+function buildEvents(fr,paths){const ev=[];let prev=fr[0];
+ for(let i=1;i<fr.length;i++){const F=fr[i];
+  if(F.lab=='turn'){F.u.forEach((b,j)=>{if(b.f!=prev.u[j].f)ev.push({t:'face',id:b.id,f:b.f,d:150})});ev.push({t:'sync',st:F,d:20})}
+  else{
+   if(F.hits.length)F.hits.forEach(h=>ev.push({t:'hit',h,d:h.k=='fires on'?650:800}));
+   else if(F.lab=='move'){const occ=new Map();prev.u.forEach(u=>{if(u.hex!=null)occ.set(u.hex,u.id)});let rest=Object.entries(paths||{}).filter(([id,p])=>p.length>1).map(([id,p])=>({id,path:p}));
+    while(rest.length){let k=rest.findIndex(m=>m.path.slice(1).every(h=>!occ.has(h)||occ.get(h)==m.id));if(k<0)k=0;const m=rest.splice(k,1)[0];
+     ev.push({t:'move',id:m.id,path:m.path,d:Math.max(300,260*(m.path.length-1))});if(occ.get(m.path[0])==m.id)occ.delete(m.path[0]);occ.set(m.path[m.path.length-1],m.id)}}
+   const ch=F.u.some((b,j)=>(prev.u[j].alive&&!b.alive)||(b.fl&&!prev.u[j].fl)||(b.rt&&!prev.u[j].rt));
+   ev.push({t:'sync',st:F,lab:F.lab,d:ch?420:20})}
+  prev=F}
+ return ev}
+function startAnim(fr,paths){const ev=buildEvents(fr,paths);if(!ev.length){r();return}
+ S.fa={ev,i:0,prog:0,last:null,tot:ev.reduce((a,e)=>a+e.d,0),cur:fr[0].u.map(u=>Object.assign({},u))};S.anim=true;r();drawEv(S.fa,ev[0],0);requestAnimationFrame(animTick)}
+function finishEv(a,e){const by={};a.cur.forEach(u=>by[u.id]=u);
+ if(e.t=='face')by[e.id].f=e.f;else if(e.t=='move')by[e.id].hex=e.path[e.path.length-1];
+ else if(e.t=='hit'){const t=by[e.h.t];if(t)t.mp=Math.max(0,t.mp-e.h.d)}
+ else e.st.u.forEach(b=>Object.assign(by[b.id],{hex:b.hex,f:b.f,mp:b.mp,fl:b.fl,rt:b.rt,alive:b.alive}))}
+function animTick(ts){const a=S.fa;if(!a||!S.anim)return;const dt=a.last==null?0:Math.min(100,ts-a.last);a.last=ts;
+ a.prog+=dt*(S.speed||1);
+ while(a.i<a.ev.length&&a.prog>=a.ev[a.i].d){a.prog-=a.ev[a.i].d;finishEv(a,a.ev[a.i]);a.i++}
+ if(a.i>=a.ev.length){skipAnim();return}drawEv(a,a.ev[a.i],a.prog/a.ev[a.i].d);requestAnimationFrame(animTick)}
+function skipAnim(){S.anim=false;S.fa=null;r()}
+function drawEv(a,e,p){const ul=document.getElementById('ul'),fx=document.getElementById('fx');if(!ul||!fx)return;
+ const pos=h=>[px(h),py(h)],mid=p>=.5,by={},V={},off={};a.cur.forEach(u=>by[u.id]=u);const view=a.cur.map(u=>{const c=Object.assign({},u);V[u.id]=c;return c});let s='',x='',cap='';
+ const say=(txt,c,k)=>{x+=`<text x="${c[0]}" y="${c[1]-30-k*30}" font-size="15" font-weight="800" text-anchor="middle" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke" opacity="${Math.max(0,1.3-p).toFixed(2)}">${txt}</text>`};
+ if(e.t=='face'){V[e.id].f=p<.5?by[e.id].f:e.f;cap='Turning'}
+ else if(e.t=='move'){const n=e.path.length-1,q=Math.min(n-1e-4,p*n),i=Math.floor(q),fr=q-i,A=pos(e.path[i]),B=pos(e.path[i+1]);off[e.id]=[A[0]+(B[0]-A[0])*fr,A[1]+(B[1]-A[1])*fr];cap='Moving'}
+ else if(e.t=='hit'){const h=e.h,at=V[h.a],tg=V[h.t],fire=h.k=='fires on';cap=fire?'Fire!':'Melee!';if(mid&&tg)tg.mp=Math.max(0,tg.mp-h.d);
+  if(at&&tg&&at.hex!=null&&tg.hex!=null){const[ax,ay]=pos(at.hex),[tx,ty]=pos(tg.hex),cl=fire?'#dc2626':'#f97316';
+   if(!fire){const l=Math.sin(Math.PI*Math.min(1,p*1.2))*14,dd=Math.hypot(tx-ax,ty-ay)||1;off[at.id]=[ax+(tx-ax)/dd*l,ay+(ty-ay)/dd*l]}
+   if(p<.6)x+=`<line x1="${ax}" y1="${ay}" x2="${tx}" y2="${ty}" stroke="${cl}" stroke-width="${fire?4:8}" stroke-linecap="round" ${fire?'stroke-dasharray="10 6"':''} opacity=".9"/><circle cx="${tx}" cy="${ty}" r="${8+p*30}" fill="none" stroke="${cl}" stroke-width="4" opacity="${(1-p).toFixed(2)}"/>`;
+   if(mid)x+=`<text x="${tx}" y="${ty-20-(p-.5)*60}" font-size="22" font-weight="900" text-anchor="middle" fill="#ef4444" stroke="#fff" stroke-width="3" paint-order="stroke" opacity="${Math.max(0,1.5-p*1.2).toFixed(2)}">-${h.d}</text>`}}
+ else if(e.t=='sync'){cap=e.lab=='rout'?'Units break':'';if(mid)e.st.u.forEach(b=>{const o=by[b.id],v=V[b.id],lab=o.alive&&!b.alive?'destroyed':b.rt&&!o.rt?'ROUTS!':b.fl&&!o.fl?'reduced':'',c=o.hex!=null?pos(o.hex):null;
+   Object.assign(v,{hex:b.hex,f:b.f,mp:b.mp,fl:b.fl,rt:b.rt,alive:b.alive});if(lab&&c)say(lab,c,p-.5)})}
+ for(const v of view){const c=off[v.id]||(v.hex!=null?pos(v.hex):null);if(c)s+=cnt(v,false,c[0],c[1])}
+ if(cap)x+=`<text x="${.45*S0+10}" y="${.15*S0+28}" font-size="24" font-weight="900" fill="#111" stroke="#fff" stroke-width="4" paint-order="stroke">${cap}</text>`;
+ ul.innerHTML=s;fx.innerHTML=x}
+const vicH=()=>S.out&&!S.anim&&!S.vicHide?`<div class="vic" role="dialog" aria-modal="true" aria-label="Battle result"><div class="vbox"><div class="vbig" style="color:${S.out.w<0?'#c9a227':col(S.out.w)}">${S.out.w<0?'DRAW':NM[S.out.w].toUpperCase()+' WINS!'}</div><p>${S.out.why}</p><button class="pri" onclick="S.vicHide=1;r()">View the battlefield</button> <button onclick="nxt()">Final result</button></div></div>`:'';
+// ===== developer mode: stats editor and headless simulations =====
+const SF={francs:'fr',manpower:'mp',mobility:'mob',range:'rng',fire:'fi',melee:'me',morale:'mo',frontage:'fro',flip:'fl',rfire:'rf',rmelee:'rm',rmorale:'rmo'};
+const ARCH={balanced:{I:.3,E:.1,R:.08,A:.1,P:.07,H:.05,L:.08,N:.1,C:.12},line_mass:{I:.7,A:.15,R:.1,L:.05},guard:{E:.6,A:.15,C:.15,R:.1},cavalry:{C:.35,N:.3,L:.2,H:.15},gunline:{P:.3,A:.25,I:.35,R:.1},skirmish:{R:.5,H:.15,L:.15,I:.2},lancers:{N:.6,I:.3,H:.1},raiders:{L:.3,H:.22,R:.15,I:.33},combined:{R:.22,A:.14,H:.08,C:.2,L:.1,N:.08,I:.18}};
+const PROF={balanced:{aggr:2,risk:.7},aggressive:{aggr:3.2,risk:.3},cautious:{aggr:1,risk:1.2}},AIP={aggr:[2,2],risk:[.7,.7]};
+function snapStats(){const ty={};for(const k of TL)ty[k]=Object.assign({},TY[k]);return{ty,mc:MC.slice(),tpi:TPI.slice(),tpf:TPF.slice()}}
+function applyStats(sn){for(const k of TL)Object.assign(TY[k],sn.ty[k]);sn.mc.forEach((v,i)=>{MC[i]=v});sn.tpi.forEach((v,i)=>{TPI[i]=v});sn.tpf.forEach((v,i)=>{TPF[i]=v})}
+const DEF0=snapStats();
+function openDev(){S.devRet=1;S.ph='dev';r()}
+function openMapDev(){readDev();S.devRet=1;openMap()}
+function readDev(){const g=id=>{const e=document.getElementById(id);return e?parseInt(e.value):NaN};
+ for(const k of TL)for(const f of Object.values(SF)){const v=g('st_'+k+'_'+f);if(!isNaN(v))TY[k][f]=Math.min(f=='fro'?6:9999,Math.max(f=='mp'||f=='fr'||f=='fro'?1:0,v))}
+ for(const i of[0,1,2,3,5]){let v=g('tr_'+i+'_c');if(!isNaN(v))MC[i]=Math.max(1,v);v=g('tr_'+i+'_i');if(!isNaN(v))TPI[i]=Math.max(0,v);v=g('tr_'+i+'_f');if(!isNaN(v))TPF[i]=Math.max(0,v)}}
+function devScript(){const o=[];for(const k of TL)o.push('STAT '+k+' '+Object.entries(SF).map(([n,f])=>n+'='+TY[k][f]).join(' '));[0,1,2,3,5].forEach(i=>o.push('TERRAIN '+TNM[i].toLowerCase()+' cost='+MC[i]+' into='+TPI[i]+' from='+TPF[i]));return o.join('\n')}
+function loadDevScript(txt){let n=0;for(const raw of String(txt).split('\n')){const l=raw.trim();if(!l||l[0]=='#')continue;const w=l.split(/\s+/),k=w[0].toUpperCase(),kv={};w.slice(2).forEach(x=>{const m=x.match(/^(\w+)=(-?\d+)$/);if(m)kv[m[1].toLowerCase()]=+m[2]});
+  if(k=='STAT'&&TY[(w[1]||'').toUpperCase()]){const y=TY[w[1].toUpperCase()];for(const[nm,f]of Object.entries(SF))if(kv[nm]!=null)y[f]=Math.max(f=='mp'||f=='fr'||f=='fro'?1:0,kv[nm]);n++}
+  else if(k=='TERRAIN'){const i=TNM.findIndex(x=>x.toLowerCase()==(w[1]||'').toLowerCase());if(i>=0&&i!=4){if(kv.cost!=null)MC[i]=Math.max(1,kv.cost);if(kv.into!=null)TPI[i]=Math.max(0,kv.into);if(kv.from!=null)TPF[i]=Math.max(0,kv.from);n++}}}
+ return n>0}
+function devLoadScript(){S.msg=loadDevScript(document.getElementById('dvs').value)?'Stats script loaded.':'That stats script could not be read.';r()}
+function devLoadMap(){const m=parseMap(document.getElementById('dmap').value);if(m){T.splice(0,N,...m.t);if(m.name)S.mapName=m.name;S.msg='Map loaded.'}else S.msg='Those map coordinates could not be read.';r()}
+function devLoadBattle(){S.msg=loadScript(document.getElementById('dscr').value)?'Battle script loaded.':'That battle script could not be read.';r()}
+function devH(){const d=S.dev=S.dev||{n:200,mode:'sand',ar:['random','random'],pf:['balanced','balanced'],swap:true,cmp:false},run=S.sim&&S.sim.run,AR=['random',...Object.keys(ARCH)],PF=Object.keys(PROF),so=(o,v)=>o.map(x=>`<option ${x==v?'selected':''}>${x}</option>`).join(''),ni=(id,v)=>`<input id="${id}" type="number" value="${v}" style="width:56px">`;
+ return`<h2>Developer mode</h2><p>Edit the numbers, then run many fast AI-versus-AI games to see what changes. Edits apply to the whole session, including normal games, until you reset them.</p>${S.msg?'<p><b>'+S.msg+'</b></p>':''}
+<div class="card sc"><b>Unit stats</b> (the reduced side is the three right-hand columns)<table><tr><th>Unit</th>${Object.keys(SF).map(n=>`<th>${n}</th>`).join('')}</tr>${TL.split('').map(k=>`<tr><td>${icon(k,0)} ${TY[k].n}</td>${Object.values(SF).map(f=>`<td>${ni('st_'+k+'_'+f,TY[k][f])}</td>`).join('')}</tr>`).join('')}</table></div>
+<div class="card sc"><b>Terrain</b> (river stays impassable; the penalties reduce damage, never below 0)<table><tr><th>Terrain</th><th>Mobility cost</th><th>Penalty when attacking a unit on it</th><th>Penalty when attacking from it</th></tr>${[0,1,2,3,5].map(i=>`<tr><td>${TNM[i]}</td><td>${ni('tr_'+i+'_c',MC[i])}</td><td>${ni('tr_'+i+'_i',TPI[i])}</td><td>${ni('tr_'+i+'_f',TPF[i])}</td></tr>`).join('')}</table>
+<button onclick="readDev();S.msg='Table values applied.';r()">Apply table values</button><button onclick="applyStats(DEF0);S.msg='Everything is back to the defaults.';r()">Reset everything to the defaults</button></div>
+<div class="card"><b>Stats and terrain script</b> (copy it to keep a configuration, or paste one)<textarea id="dvs" rows="5" style="width:100%;font:12px monospace">${esc(devScript())}</textarea><button onclick="devLoadScript()">Load this script</button></div>
+<div class="card"><b>Test battlefield</b><br>Map coordinates: <textarea id="dmap" rows="4" style="width:100%;font:12px monospace">${esc(expMap())}</textarea><button onclick="devLoadMap()">Load these coordinates</button><button onclick="openMapDev()">Open the map editor</button><br>Battle script (francs, break %, turn limit, stop rule, objectives and, for scenarios, UNIT lines; the same script as the battle setup screen): <textarea id="dscr" rows="5" style="width:100%;font:12px monospace">${esc(exportScript())}</textarea><button onclick="devLoadBattle()">Load this script</button><small> Currently loaded: ${S.sc.length} scripted units, budgets ${S.cfg.fr[0]} / ${S.cfg.fr[1]}.</small></div>
+<div class="card"><b>Simulation</b><br>Games: ${ni('sn',d.n)} <select id="sm"><option value="sand" ${d.mode=='sand'?'selected':''}>Sandbox: the AI buys and deploys an army each game</option><option value="scn" ${d.mode=='scn'?'selected':''}>Scenario: use the units in the battle script</option></select><br>
+Setup A: army <select id="sa0">${so(AR,d.ar[0])}</select> AI style <select id="sp0">${so(PF,d.pf[0])}</select> &nbsp; Setup B: army <select id="sa1">${so(AR,d.ar[1])}</select> AI style <select id="sp1">${so(PF,d.pf[1])}</select><br>
+<label><input type="checkbox" id="ssw" ${d.swap?'checked':''}> swap which side A and B play every other game (separates map effects from army effects)</label><br><label><input type="checkbox" id="scm" ${d.cmp?'checked':''}> also run every game with the default stats and compare</label><br>
+${run?'':'<button class="pri" onclick="simRun()">Run the simulation</button>'} ${run?'<button onclick="S.sim.cancel=true">Stop</button>':''} <span id="simprog">${run?'Running\u2026':''}</span></div>
+${S.rep||''}<button onclick="S.devRet=0;S.ph='start';r()">Back to the start screen</button>`}
+function pickArch(sel){return sel=='random'?Object.keys(ARCH)[Math.floor(Math.random()*Object.keys(ARCH).length)]:sel}
+function buildCounts(sh,budget){const c={};let spent=0;for(;;){const o=Object.keys(sh).filter(k=>TY[k].fr<=budget-spent);if(!o.length)break;const sc=k=>sh[k]-(c[k]||0)*TY[k].fr/(spent||1),k=o.reduce((p,q)=>sc(q)>sc(p)?q:p);c[k]=(c[k]||0)+1;spent+=TY[k].fr}return c}
+function simG(job){G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],plan:[null,null],face:[null,null],placer:0,secAI:0,rec:null,paths:null};
+ if(job.sc){const cn=G.cn=[{},{}];G.reinf=job.sc.filter(e=>e.t!=null).map(e=>Object.assign({},e));job.sc.filter(e=>e.t==null).forEach(e=>{cn[e.s][e.k]=(cn[e.s][e.k]||0)+1;const u=mkUnit(e.s,e.k,'BR'[e.s]+e.k+cn[e.s][e.k]);G.units.push(u);G.by[u.id]=u;put(u,e.h,e.f)});
+  G.units.sort((a,b)=>a.army-b.army);G.spent=[0,1].map(a=>G.units.filter(u=>u.army==a).reduce((s,u)=>s+u.t.fr,0));G.units.forEach(u=>{if(T[u.hex]==4)destroy(u)})}
+ else{for(const a of[0,1]){const c=buildCounts(ARCH[job.arch[a]],job.cfg.fr[a]);let cap=zone(a).size;for(const k of TL)for(let i=1;i<=(c[k]||0)&&cap>0;i++,cap--){const u=mkUnit(a,k,'BR'[a]+k+i);G.units.push(u);G.by[u.id]=u;G.rem[a].push(u)}}
+  G.spent=[0,1].map(a=>G.rem[a].reduce((s,u)=>s+u.t.fr,0));for(const a of[0,1])while(G.rem[a].length)aiPlace(a)}}
+function simGame(job,stats,cust){const sS=S,sG=G;try{S={cfg:job.cfg,sub:'m',ord:[{},{}],ai:null,cc:false,llm:false,hide:null,hist:[],speed:1};applyStats(stats);
+  AIP.aggr=[PROF[job.prof[0]].aggr,PROF[job.prof[1]].aggr];AIP.risk=[PROF[job.prof[0]].risk,PROF[job.prof[1]].risk];
+  simG(job);S.cfg.objs.forEach(o=>{o.cnt=0});let out=null;
+  for(let t=1;t<=S.cfg.tl&&!out;t++){G.turn=t;startTurn();S.sub='m';arrivals('m');manoeuvre(Object.assign({},aiMan(0),aiMan(1)));G.log.length=0;out=check();if(out)break;S.sub='c';arrivals('c');combat(Object.assign({},aiCom(0),aiCom(1)));G.log.length=0;out=check()}
+  if(!out)out={w:-1,why:'turn limit: unfinished'};
+  return{out,turns:G.turn,loss:[fl(0),fl(1)],spent:G.spent.slice(),units:G.units.map(u=>({k:u.k,fr:u.t.fr,lost:u.des?u.t.fr:u.t.fr*(u.t.mp-Math.max(u.mp,0))/u.t.mp,des:!!u.des,nb:u.nb||0,dealt:u.dealt||0,dF:u.dF||0,dM:u.dM||0,kills:u.kills||0}))}}
+ finally{S=sS;G=sG;applyStats(cust);AIP.aggr=[2,2];AIP.risk=[.7,.7]}}
+const cloneCfg=c=>JSON.parse(JSON.stringify(c));
+function simJob(i,o){const sw=o.swap&&i%2==1,aS=sw?1:0,arch=[null,null],prof=[null,null];arch[aS]=pickArch(o.ar[0]);arch[1-aS]=pickArch(o.ar[1]);prof[aS]=o.pf[0];prof[1-aS]=o.pf[1];return{cfg:cloneCfg(o.cfg),sc:o.mode=='scn'?o.sc:null,arch,prof,aSide:aS}}
+const newAcc=()=>({n:0,w:[0,0,0],why:{},turns:0,lossP:[0,0],ab:{A:0,B:0,D:0},arch:{},prof:{},ty:{},lw:0,ll:0,nw:0});
+function addRec(A,r,job){A.n++;const w=r.out.w,why=r.out.why;A.w[w<0?2:w]++;const cat=/objective/.test(why)?'held the objective hexes':/automatic/.test(why)?'automatic win':/turn limit/.test(why)?'turn limit':'army break';A.why[cat]=(A.why[cat]||0)+1;A.turns+=r.turns;
+ for(const a of[0,1])A.lossP[a]+=r.loss[a]/Math.max(1,r.spent[a]);if(w>=0){A.lw+=r.loss[w]/Math.max(1,r.spent[w]);A.ll+=r.loss[1-w]/Math.max(1,r.spent[1-w]);A.nw++}
+ if(w<0)A.ab.D++;else if(w==job.aSide)A.ab.A++;else A.ab.B++;
+ for(const side of[0,1]){for(const[tab,key]of[[A.prof,job.prof[side]],[A.arch,job.arch[side]||'(scenario roster)']]){const e=tab[key]=tab[key]||{g:0,w:0,d:0};e.g++;if(w<0)e.d++;else if(w==side)e.w++}}
+ for(const u of r.units){const t=A.ty[u.k]=A.ty[u.k]||{n:0,fr:0,lost:0,dealt:0,dF:0,dM:0,kills:0,des:0,nb:0};t.n++;t.fr+=u.fr;t.lost+=u.lost;t.dealt+=u.dealt;t.dF+=u.dF;t.dM+=u.dM;t.kills+=u.kills;t.des+=u.des?1:0;t.nb+=u.nb}}
+function typeIdx(A){let F=0,D=0,L=0;for(const k in A.ty){const t=A.ty[k];F+=t.fr;D+=t.dealt;L+=t.lost}const o={};
+ for(const k in A.ty){const t=A.ty[k],d=(t.dealt/t.fr)/((D/F)||1),l=(t.lost/t.fr)/((L/F)||1);o[k]={n:t.n,d,l,net:l>0?d/l:null,fs:(t.dF+t.dM)>0?t.dF/(t.dF+t.dM):0,des:t.des/t.n,nb:t.nb/t.n,ml:t.lost/t.fr}}return o}
+function simRun(){readDev();const d=S.dev,g=id=>{const e=document.getElementById(id);return e?e.value:''},c=id=>{const e=document.getElementById(id);return!!(e&&e.checked)};
+ d.n=Math.max(1,Math.min(5000,parseInt(g('sn'))||200));d.mode=g('sm')=='scn'?'scn':'sand';d.ar=[g('sa0')||'random',g('sa1')||'random'];d.pf=[g('sp0')||'balanced',g('sp1')||'balanced'];d.swap=c('ssw');d.cmp=c('scm');
+ const mt=g('dmap');if(mt){const m=parseMap(mt);if(m){T.splice(0,N,...m.t);if(m.name)S.mapName=m.name}}const st=g('dscr');if(st)loadScript(st);
+ if(d.mode=='scn'&&!(S.sc.some(e=>e.s==0)&&S.sc.some(e=>e.s==1))){S.msg='Scenario mode needs UNIT lines for both sides in the battle script.';r();return}
+ S.msg='';const o={n:d.n,mode:d.mode,ar:d.ar,pf:d.pf,swap:d.swap,cmp:d.cmp,cfg:cloneCfg(S.cfg),sc:S.sc.map(e=>Object.assign({},e))},cust=snapStats(),A=newAcc(),B=d.cmp?newAcc():null;let i=0;
+ S.sim={run:true,cancel:false};S.rep='';r();
+ function fin(cx){S.sim.run=false;S.rep=repH(A,B,o,cx);if(S.ph=='dev')r()}
+ function chunk(){if(S.sim.cancel||S.ph!='dev'){fin(true);return}const t0=performance.now();
+  while(i<o.n&&performance.now()-t0<40){const job=simJob(i,o);addRec(A,simGame(job,cust,cust),job);if(B)addRec(B,simGame(job,DEF0,cust),job);i++}
+  const pb=document.getElementById('simprog');if(pb)pb.textContent='Running\u2026 '+i+' of '+o.n+' games';if(i<o.n)setTimeout(chunk,0);else fin(false)}
+ setTimeout(chunk,20)}
+function repH(A,B,o,cx){const n=A.n;if(!n)return'<div class="card">No games were completed.</div>';
+ const P=x=>(100*x).toFixed(0)+'%',F2=x=>x.toFixed(2),dec=A.w[0]+A.w[1],p0=dec?A.w[0]/dec:.5,moe=1.96*Math.sqrt(p0*(1-p0)/Math.max(1,dec)),sigS=dec>=10&&Math.abs(p0-.5)>moe;
+ const dAB=A.ab.A+A.ab.B,pa=dAB?A.ab.A/dAB:.5,moeA=1.96*Math.sqrt(pa*(1-pa)/Math.max(1,dAB)),sigA=dAB>=10&&Math.abs(pa-.5)>moeA;
+ const ix=typeIdx(A),ks=Object.keys(ix).filter(k=>ix[k].n>=20&&ix[k].net!=null).sort((a,b)=>ix[b].net-ix[a].net),nm=k=>TY[k].n,bul=[];
+ const same=o.ar[0]==o.ar[1]&&o.pf[0]==o.pf[1],avgT=A.turns/n,lim=(A.why['turn limit']||0)/n;
+ if(cx)bul.push('The run was stopped early, so these figures cover only '+n+' games.');
+ if(n<50)bul.push('Only '+n+' games were played, so treat everything below as rough; 200 or more gives steadier answers.');
+ bul.push(dec<10?'Too few decisive games to judge side balance.':sigS?`<b>${p0>.5?'Blue (top of the map)':'Red (bottom of the map)'}</b> wins ${P(Math.max(p0,1-p0))} of decisive games (margin of error ±${P(moe)}). This map and setup favour that side.${o.swap||same?'':' Sides were not swapped, so this also reflects the army difference.'}`:`Blue won ${P(A.w[0]/n)}, Red ${P(A.w[1]/n)} and ${P(A.w[2]/n)} were draws. The gap between the sides is inside the ±${P(moe)} margin of error, so there is <b>no detectable side advantage</b>.`);
+ if(!same)bul.push(dAB<10?'Too few decisive games to compare setup A and setup B.':sigA?`<b>Setup ${pa>.5?'A':'B'}</b> (${o.ar[pa>.5?0:1]} army, ${o.pf[pa>.5?0:1]} AI) is clearly stronger, winning ${P(Math.max(pa,1-pa))} of decisive games (±${P(moeA)}).`:`Setup A (${o.ar[0]}, ${o.pf[0]}) won ${P(pa)} against setup B (${o.ar[1]}, ${o.pf[1]}), which is not a significant difference (±${P(moeA)}).`);
+ bul.push(`Battles lasted ${avgT.toFixed(1)} turns on average and ${P(lim)} reached the turn limit. `+(lim>.5?'Most battles stall until the limit, which means the armies rarely finish each other: try a lower break percentage, more aggressive AIs or a smaller map.':avgT<4?'Battles are over very quickly: firepower, the break percentage or the starting distance may be too punishing.':'That is a healthy length.'));
+ if(A.nw)bul.push(`Winners lost ${P(A.lw/A.nw)} of their francs on average and losers ${P(A.ll/A.nw)}. `+(A.ll>2*A.lw?'Victories are lopsided: the loser typically takes more than twice the winner’s losses, so once one side leads it snowballs.':'Victories are close and costly: both sides bleed heavily before one breaks.'));
+ if(ks.length>1){const b=ks[0],w=ks[ks.length-1];bul.push(`<b>${nm(b)}</b> is the standout: it deals ${F2(ix[b].d)}× the average damage per franc and takes ${F2(ix[b].l)}× the average losses (net ${F2(ix[b].net)}). <b>${nm(w)}</b> is the weakest value: ${F2(ix[w].d)}× damage and ${F2(ix[w].l)}× losses (net ${F2(ix[w].net)}).`)}
+ const ar=Object.entries(A.arch).filter(([k,e])=>e.g>=10&&k!='(scenario roster)').sort((a,b)=>b[1].w/b[1].g-a[1].w/a[1].g);
+ if(ar.length>1)bul.push(`Best army type: <b>${ar[0][0]}</b> (${P(ar[0][1].w/ar[0][1].g)} wins). Worst: <b>${ar[ar.length-1][0]}</b> (${P(ar[ar.length-1][1].w/ar[ar.length-1][1].g)}).`);
+ if(A.w[2]/n>.15)bul.push(P(A.w[2]/n)+' of games were draws, so the turn limit is deciding many battles.');
+ const verdict=k=>ix[k].n<20?'too few to judge':ix[k].net==null?'takes no losses':ix[k].net>1.25?'strong for its cost':ix[k].net<.8?'weak for its cost':'about right';
+ let h=`<div class="card"><h3>Report: ${n} games${cx?' (stopped early)':''}</h3><p>${o.mode=='scn'?'Scenario roster from the battle script':'Sandbox armies bought and deployed by the AI'}; budgets ${o.cfg.fr[0]} / ${o.cfg.fr[1]} francs; break at ${o.cfg.brk[0]}% / ${o.cfg.brk[1]}%; ${o.cfg.tl}-turn limit.</p><h4>What stands out</h4><ul>${bul.map(x=>'<li>'+x+'</li>').join('')}</ul></div>`;
+ h+=`<div class="card sc"><h4>Results</h4><table><tr><th>Outcome</th><th>Games</th><th>Share</th></tr><tr><td class="N">Blue wins</td><td>${A.w[0]}</td><td>${P(A.w[0]/n)}</td></tr><tr><td class="S">Red wins</td><td>${A.w[1]}</td><td>${P(A.w[1]/n)}</td></tr><tr><td>Draws</td><td>${A.w[2]}</td><td>${P(A.w[2]/n)}</td></tr></table><p>How battles ended: ${Object.entries(A.why).map(([k,v])=>k+' '+P(v/n)).join(', ')}.</p></div>`;
+ h+=`<div class="card sc"><h4>Unit types</h4><p><small>Damage and losses are measured in francs per franc fielded, relative to the average unit in these games (1.00 = average). Net value is damage divided by losses: above 1.25 is strong for the cost, below 0.80 is weak.</small></p><table><tr><th>Unit</th><th>Fielded</th><th>Damage</th><th>Losses</th><th>Net value</th><th>Fire share</th><th>Destroyed</th><th>Breaks per unit</th><th>Verdict</th></tr>${Object.keys(ix).sort((a,b)=>(ix[b].net||99)-(ix[a].net||99)).map(k=>{const x=ix[k];return`<tr><td>${icon(k,0)} ${nm(k)}</td><td>${x.n}</td><td>${F2(x.d)}</td><td>${F2(x.l)}</td><td>${x.net==null?'-':F2(x.net)}</td><td>${P(x.fs)}</td><td>${P(x.des)}</td><td>${F2(x.nb)}</td><td>${verdict(k)}</td></tr>`}).join('')}</table></div>`;
+ const at=Object.entries(A.arch).filter(([k])=>k!='(scenario roster)');
+ if(at.length>1)h+=`<div class="card sc"><h4>Army types</h4><table><tr><th>Army</th><th>Games</th><th>Wins</th><th>Draws</th></tr>${at.sort((a,b)=>b[1].w/b[1].g-a[1].w/a[1].g).map(([k,e])=>`<tr><td>${k}</td><td>${e.g}</td><td>${P(e.w/e.g)}</td><td>${P(e.d/e.g)}</td></tr>`).join('')}</table></div>`;
+ const pe=Object.entries(A.prof);if(pe.length>1)h+=`<div class="card sc"><h4>AI styles</h4><table><tr><th>Style</th><th>Games</th><th>Wins</th></tr>${pe.map(([k,e])=>`<tr><td>${k}</td><td>${e.g}</td><td>${P(e.w/e.g)}</td></tr>`).join('')}</table></div>`;
+ if(B){const iB=typeIdx(B),nB=B.n,dB=B.w[0]+B.w[1],pB=dB?B.w[0]/dB:.5,dAB2=B.ab.A+B.ab.B,paB=dAB2?B.ab.A/dAB2:.5,ch=Object.keys(ix).filter(k=>ix[k].n>=20&&iB[k]&&iB[k].n>=20&&ix[k].net!=null&&iB[k].net!=null&&Math.abs(ix[k].net/iB[k].net-1)>.15);
+  h+=`<div class="card sc"><h3>Your stats compared with the defaults</h3><table><tr><th></th><th>Default stats</th><th>Your stats</th></tr><tr><td>Blue wins (decisive games)</td><td>${P(pB)}</td><td>${P(p0)}</td></tr><tr><td>Setup A wins (decisive games)</td><td>${P(paB)}</td><td>${P(pa)}</td></tr><tr><td>Average turns</td><td>${(B.turns/nB).toFixed(1)}</td><td>${avgT.toFixed(1)}</td></tr><tr><td>Reached the turn limit</td><td>${P((B.why['turn limit']||0)/nB)}</td><td>${P(lim)}</td></tr><tr><td>Draws</td><td>${P(B.w[2]/nB)}</td><td>${P(A.w[2]/n)}</td></tr></table>
+  <p>${ch.length?'Units whose value changed by more than 15%:<ul>'+ch.map(k=>`<li><b>${nm(k)}</b>: net value ${F2(iB[k].net)} with defaults, ${F2(ix[k].net)} with your stats (${ix[k].net>iB[k].net?'stronger':'weaker'}).</li>`).join('')+'</ul>':'No unit type changed its value by more than 15%, so your edits made no clear difference to unit balance.'}</p><p><small>Each game was played twice with identical army choices and AI styles: once with your stats and once with the defaults. Armies are re-bought each time, so a changed price also changes army composition.</small></p></div>`}
+ return h}
+// ===== two devices: coded copy-and-paste messages (trust version) =====
+const NK='napoleonic-wargame-v1';
+function enc(o){const b=new TextEncoder().encode(JSON.stringify(o)),k=new TextEncoder().encode(NK),off=b.length&255;let t='',h=2166136261;for(let i=0;i<b.length;i++){h=Math.imul(h^b[i],16777619)>>>0;t+=String.fromCharCode(b[i]^k[(i+off)%k.length])}return'NAP1:'+btoa(t)+':'+h.toString(16)+':'+off}
+function dec(t){try{const m=String(t).replace(/\s+/g,'').replace(/^["'\u201c]|["'\u201d]$/g,'').match(/^NAP1:([A-Za-z0-9+\/=]+):([0-9a-f]+):(\d+)$/);if(!m)return null;const q=atob(m[1]),k=new TextEncoder().encode(NK),off=+m[3],b=new Uint8Array(q.length);let h=2166136261;for(let i=0;i<q.length;i++){b[i]=q.charCodeAt(i)^k[(i+off)%k.length];h=Math.imul(h^b[i],16777619)>>>0}if(h.toString(16)!==m[2])return null;return JSON.parse(new TextDecoder().decode(b))}catch(e){return null}}
+function netSig(){let h=2166136261;const t=G.units.map(u=>u.id+':'+u.hex+':'+u.f+':'+u.mp+':'+(u.fl?1:0)+(u.rt?1:0)+(u.alive?1:0)).join(',')+'|'+G.turn+S.sub;for(let i=0;i<t.length;i++)h=Math.imul(h^t.charCodeAt(i),16777619)>>>0;return h.toString(16)}
+function hostNet(me){S.net={me,host:true,sid:Math.random().toString(36).slice(2,10),seq:1,in:{},my:null,out:'',last:'',msg:'',warn:'',sent:false};S.llm=false;S.cc=false;S.ai=null;S.ins=['',''];S.man=[false,false];openMap()}
+function netShowSetup(next){const N=S.net;N.sent=true;N.next=next;N.setup=enc({v:1,t:'setup',sid:N.sid,host:N.me,map:expMap(),name:S.mapName,script:exportScript(),stats:devScript()});S.ph='netsetup';r()}
+function netSetupH(){const N=S.net;return`<h2>Two devices: send the setup</h2><div class="card"><p>You are playing <b class="${'NS'[N.me]}">${NM[N.me]}</b>. Send this coded message to your opponent through any chat app. They choose “Join a game” on the start screen and paste it. Then press Start here. The message contains the map, the rules settings and any scripted units, but nothing is hidden in it.</p><textarea id="nsetup" readonly rows="5" style="width:100%;font:12px monospace">${N.setup}</textarea><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('nsetup').value)">Copy the message</button> <button class="pri" onclick="S.net.next()">Start</button></div>`}
+function netJoinH(){return`<h2>Join a two-device game</h2><div class="card"><p>Paste the coded setup message your host sent you. You will play the other side.</p>${S.msg?'<p><b>'+S.msg+'</b></p>':''}<textarea id="njoin" rows="5" style="width:100%;font:12px monospace" placeholder="NAP1:..."></textarea><br><button onclick="S.ph='start';S.msg='';r()">Back</button> <button class="pri" onclick="netJoin()">Join</button></div>`}
+function netJoin(){const m=dec(document.getElementById('njoin').value);if(!m||m.t!=='setup'||m.v!==1){S.msg='That is not a game setup message from a host.';r();return}
+ const mp=parseMap(m.map);if(mp)T.splice(0,N,...mp.t);S.mapName=m.name||S.mapName;if(m.stats)loadDevScript(m.stats);
+ if(!loadScript(m.script)){S.msg='The setup script could not be read.';r();return}
+ S.net={me:1-m.host,host:false,sid:m.sid,seq:1,in:{},my:null,out:'',last:'',msg:'',warn:'',sent:true};S.llm=false;S.cc=false;S.ai=null;S.ins=['',''];S.man=[false,false];S.msg='';
+ if(S.cfg.mode=='place'){S.scSlot=null;scStart()}else startBuying()}
+function netSubmit(k,d){const N=S.net;N.my={k,d};N.mySig=k=='ord'?netSig():null;const m={v:1,sid:N.sid,seq:N.seq,from:N.me,k,d};if(N.mySig)m.h=N.mySig;N.out=N.last=enc(m);N.msg='';netTry();if(!N.my)N.msg='Your opponent’s message had already arrived, so this step is done. Your opponent still needs your message: open this panel and send it to them.';r()}
+function netTry(){const N=S.net;if(!N||!N.my)return;const th=N.in[N.seq];if(!th)return;
+ if(th.k!=N.my.k){N.warn='The opponent’s message is for a different step ('+th.k+') than yours ('+N.my.k+'): the two games are out of step.';return}
+ const k=N.my.k,mine=N.my.d,theirs=th.d;N.warn=th.h&&N.mySig&&th.h!==N.mySig?'Warning: the two games have drifted out of sync (different positions at the start of this sub-turn).':'';N.my=null;N.out='';N.msg='';delete N.in[N.seq];N.seq++;netDone(k,mine,theirs)}
+function netApply(){const N=S.net,el=document.getElementById('nin')||document.getElementById('nin2'),m=dec(el?el.value:'');
+ if(!m||m.v!==1){N.msg='That does not look like a message from this game.';r();return}
+ if(m.sid!==N.sid){N.msg='That message belongs to a different game.';r();return}
+ if(m.from===N.me){N.msg='That is your own message. Paste your opponent’s.';r();return}
+ if(m.seq<N.seq){N.msg='That message has already been used.';r();return}
+ N.in[m.seq]=m;N.msg='Message received.';netTry();r()}
+function netBuildG(lists){G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],plan:[null,null],face:[null,null],placer:0,secAI:0,reinf:[],cn:[{},{}]};
+ for(const a of[0,1]){const zs=zone(a),used=new Set(),ls=(lists[a]||[]).filter(e=>TY[e.k]&&Number.isInteger(e.h)&&zs.has(e.h)&&!used.has(e.h)&&used.add(e.h)).sort((x,y)=>TL.indexOf(x.k)-TL.indexOf(y.k)||x.h-y.h);
+  for(const e of ls){const cn=G.cn[a];cn[e.k]=(cn[e.k]||0)+1;const u=mkUnit(a,e.k,'BR'[a]+e.k+cn[e.k]);G.units.push(u);G.by[u.id]=u;put(u,e.h,e.f>=0&&e.f<6?e.f:0)}}
+ G.spent=[0,1].map(a=>G.units.filter(u=>u.army==a).reduce((q,u)=>q+u.t.fr,0))}
+function netDeployInit(){const me=S.net.me;G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],plan:[null,null],face:[null,null],placer:0,secAI:0};
+ for(const k of TL)for(let i=1;i<=(S.buy[me][k]||0);i++){const u=mkUnit(me,k,'BR'[me]+k+i);G.units.push(u);G.by[u.id]=u;G.rem[me].push(u)}
+ G.spent=[0,0];S.dep='secret';S.ph='deploy';S.cur=me;S.hide=1-me;S.df=me?1:4;S.dsel=G.rem[me][0]?G.rem[me][0].id:null;r()}
+function netBuyDone(){const me=S.net.me;if(S.ph=='buy1')netSubmit('buy1',Object.assign({},S.buy[me]));else netDeployInit()}
+function netDone(k,mine,theirs){const me=S.net.me;
+ if(k=='buy1'){const cl=o=>{const c={};for(const x of TL)if(o&&o[x]>0)c[x]=Math.floor(o[x]);return c};S.buy[me]=cl(mine);S.buy[1-me]=cl(theirs);S.lock[me]=Object.assign({},S.buy[me]);S.lock[1-me]=Object.assign({},S.buy[1-me]);S.ph='reveal';r()}
+ else if(k=='deploy'){const L2=[];L2[me]=mine;L2[1-me]=theirs;netBuildG(L2);S.buy=[{},{}];[0,1].forEach(a=>G.units.filter(u=>u.army==a).forEach(u=>{S.buy[a][u.k]=(S.buy[a][u.k]||0)+1}));S.lock=[Object.assign({},S.buy[0]),Object.assign({},S.buy[1])];startBattle()}
+ else if(k=='ord'){S.ord[me]=mine||{};S.ord[1-me]=theirs||{};resolve()}}
+function netWaitH(){const N=S.net,st={buy1:'your first purchase',deploy:'your deployment',ord:'your orders'}[N.my.k];
+ return`<div class="card"><h2>Waiting for your opponent</h2><p>You have locked in ${st}. Send this coded message to your opponent through any chat app, then paste theirs below. The contents cannot be read on screen.</p><textarea id="nout" readonly rows="4" style="width:100%;font:12px monospace">${N.out}</textarea><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('nout').value)">Copy my message</button><p>Paste your opponent’s coded message:</p><textarea id="nin" rows="4" style="width:100%;font:12px monospace" placeholder="NAP1:..."></textarea><br><button class="pri" onclick="netApply()">Apply their message</button> <button onclick="goMenu(true)">Abandon the game</button>${N.msg?'<p><b>'+esc(N.msg)+'</b></p>':''}${N.warn?'<p><b>'+esc(N.warn)+'</b></p>':''}</div>`}
+const netPanel=()=>{const N=S.net;if(!N||!N.sid||N.my)return'';return`<details class="card" ${N.msg||N.warn?'open':''}><summary>Two-device connection: you are ${NM[N.me]}, step ${N.seq}${N.in[N.seq]?' (your opponent’s next message has already arrived)':''}${N.warn?' (warning)':''}</summary><p><small>If your opponent finishes first you can paste their message now; otherwise you will be asked for it after you lock in your choices. Your last message, in case it needs sending again:</small></p><textarea readonly rows="2" style="width:100%;font:12px monospace">${N.last}</textarea><textarea id="nin2" rows="2" style="width:100%;font:12px monospace" placeholder="Paste your opponent’s message here (NAP1:...)"></textarea><br><button onclick="netApply()">Apply their message</button>${N.msg?'<p><b>'+esc(N.msg)+'</b></p>':''}${N.warn?'<p><b>'+esc(N.warn)+'</b></p>':''}</details>`};
+function begin(ai,llm){S.ai=ai;S.llm=!!llm;S.cc=false;S.ins=['',''];S.man=[false,false];if(llm){S.ph='instr';r();return}openMap()}
+function startOrders(){if(S.net){S.cur=S.net.me;S.sel=null;r();return}if(S.cc){S.ai=0;S.ph='orders';llmTurn();return}if(S.ai!=null){S.cur=1-S.ai;S.sel=null;r()}else{S.cur=0;gate(0,'Turn '+G.turn+': '+(S.sub=='m'?'manoeuvre':'combat')+' orders')}}
+function depNext(){let n=placing();
+ while(n!==null&&(S.cc||n===S.ai)){if(S.llm&&!G.plan[n]){S.ai=n;llmPlan();return}aiPlace(n);n=placing()}
+ if(n===null){startBattle();return}S.df=n==0?4:1;S.dsel=G.rem[n][0].id;r()}
+function depClick(h){if(S.dep=='secret')return secClick(h);if(S.ai!=null&&placing()===S.ai)return;const a=placing(),u=G.by[S.dsel];if(!u||!zone(a).has(h)||G.occ.has(h))return;put(u,h,S.df);G.rem[a]=G.rem[a].filter(x=>x!==u);G.placer=1-a;depNext()}
+// ===== actions =====
+function gate(who,msg){S.gate={who,msg};r()}
+function go(){S.gate=null;r()}
+function chg(k,d){const a=S.cur,c=S.buy[a],n=(c[k]||0)+d,lim=S.ph=='buy1'?S.cfg.hi[a]:S.cfg.fr[a];if(n<(S.lock[a][k]||0)||n<0)return;if(d>0&&tot(a)+TY[k].fr>lim)return;c[k]=n;r()}
+function buyDone(){if(S.net){netBuyDone();return}const a=S.cur;if(S.ai!=null){if(S.ph=='buy1'){S.lock[a]=Object.assign({},S.buy[a]);if(S.llm){llmBuy(1);return}aiBuy(S.ai,S.cfg.hi[S.ai]);S.lock[S.ai]=Object.assign({},S.buy[S.ai]);S.ph='reveal';r()}else{if(S.llm){llmBuy(2);return}aiBuy(S.ai,S.cfg.fr[S.ai]);initGame()}return}if(S.ph=='buy1'){S.lock[a]=Object.assign({},S.buy[a]);if(a==0){S.cur=1;gate(1,m1(1))}else{S.ph='reveal';r()}}
+ else if(a==0){S.cur=1;gate(1,m2(1))}else initGame()}
+function reveal(){S.ph='buy2';if(S.net){S.cur=S.net.me;r();return}if(S.cc){S.ai=0;llmBuy(2);return}if(S.ai!=null){S.cur=1-S.ai;r();return}S.cur=0;gate(0,m2(0))}
+function select(id){S.msg2='';S.losViz=null;S.sel=id;S.pick=null;S.reach=null;const u=G.by[id];if(S.ph=='orders'&&S.sub=='m'&&u&&u.army==S.cur&&onb(u)&&!u.rt)S.reach=reach(u);r()}
+function click(h){if(S.ph=='map'){saveName();T[h]=S.brush;S.msg='';r();return}if(S.ph=='scn')return scClick(h);if(S.ph=='deploy')return depClick(h);if(S.ph!='orders'&&S.ph!='result')return;
+ if(S.ph=='orders'&&S.sub=='m'){const cs=curCands().filter(m=>m.end==h);if(cs.length){setMove(cs[0]);return}}
+ if(S.ph=='orders'&&S.sub=='c'){const me=S.sel&&G.by[S.sel],tg=unitAt(h);if(me&&tg&&me.army==S.cur&&onb(me)&&!me.rt&&tg.army!=me.army){tryAttack(me,tg);return}}
+ const u=unitAt(h);if(u)select(u.id);else{S.msg2='';S.losViz=null;S.sel=null;S.pick=null;S.reach=null;r()}}
+function hx(e){const g=e.target.closest('[data-h]');if(g)click(+g.dataset.h)}
+const setO=(id,o)=>{S.ord[S.cur][id]=o;S.pick=null;r()},setMove=m=>{S.ord[S.cur][S.sel]=['M',m.legs,m.end];S.pick=null;r()};
+function done(){S.msg2='';S.losViz=null;if(S.net){S.sel=null;S.pick=null;S.reach=null;netSubmit('ord',S.ord[S.net.me]);return}if(S.ai!=null){S.sel=null;S.pick=null;S.reach=null;if(S.llm){llmTurn();return}S.ord[S.ai]=S.sub=='m'?aiMan(S.ai):aiCom(S.ai);resolve();return}S.sel=null;S.pick=null;S.reach=null;if(S.cur==0){S.cur=1;gate(1,(S.sub=='m'?'Manoeuvre':'Combat')+' orders for turn '+G.turn)}else resolve()}
+function resolve(){const ord={};for(const a of[0,1])Object.assign(ord,S.ord[a]);G.log=[];(S.notes||[]).forEach(x=>L(x));S.notes=[]
+ for(const[id,o]of Object.entries(ord))if(o[0]!='H')L('Order '+id+': '+oTxt(o));const st={};G.units.forEach(u=>st[u.id]=u.hex);
+ G.rec=S.noAnim?null:[];G.paths=G.rec?{}:null;recSnap('init');
+ if(S.sub=='m'){manoeuvre(ord);G.units.forEach(u=>{if(st[u.id]!=null&&u.hex!=st[u.id]&&!u.off)L(`${u.id} moves (${cr(st[u.id])}) to (${cr(u.hex)})`)})}else combat(ord);
+ (S.hist=S.hist||[]).push({t:G.turn,s:S.sub,lines:G.log.slice(0,60)});S.ord=[{},{}];S.out=check();S.vicHide=0;S.arr=[];const fr=G.rec,pa=G.paths;G.rec=null;G.paths=null;S.ph='result';S.sel=null;if(fr&&fr.length>1)startAnim(fr,pa);else r()}
+function nxt(){if(S.out){S.ph='end';r();return}if(S.sub=='m'){S.sub='c';doArrivals()}else{S.sub='m';G.turn++;startTurn();doArrivals()}S.ph='orders';startOrders()}
+const vac=(h,a)=>{const l=occ(h);return l.length>0&&l.every(o=>o.army==a&&S.ord[a][o.id]&&S.ord[a][o.id][0]=='M'&&S.ord[a][o.id][2]!=o.hex)};
+function stepS(u,s,d){if(s.done||s.mob<=0)return null;const nh=NB[s.h][d];if(nh<0||T[nh]==4||(G.occ.has(nh)&&!vac(nh,u.army)))return null;const c=MC[T[nh]],mob=s.mob-c;return{h:nh,f:d,mob,over:c>s.mob,done:c>s.mob||mob<=0||(S.cfg.stop&&enemyAdj(u.army,nh))}}
+function walk(u,legs){let s={h:u.hex,f:u.f,mob:u.t.mob,over:false,done:false};for(const[d,n]of legs)for(let i=0;i<n;i++){const t=stepS(u,s,d);if(!t)return s;s=t}return s}
+function cands(u,lg){const s=walk(u,lg);if(lg.length>=2||s.done)return[];const ds=lg.length?[s.f,(s.f+1)%6,(s.f+5)%6]:[0,1,2,3,4,5],out=[];
+ for(const d of ds){let t=s;for(let n=1;;n++){t=stepS(u,t,d);if(!t)break;out.push({legs:lg.concat([[d,n]]),end:t.h,f:d,over:t.over});if(t.done)break}}return out}
+function curCands(){const u=S.sel&&G.by[S.sel];if(!u||S.ph!='orders'||S.sub!='m'||u.army!=S.cur||!onb(u)||u.rt)return[];const o=S.ord[S.cur][u.id];return cands(u,o&&o[0]=='M'?o[1]:[])}
+const clearO=id=>{delete S.ord[S.cur][id];r()};
+function undoLeg(){const id=S.sel,o=S.ord[S.cur][id];if(!o)return;if(o[0]=='M'&&o[1].length>1){const lg=o[1].slice(0,-1);S.ord[S.cur][id]=['M',lg,walk(G.by[id],lg).h]}else delete S.ord[S.cur][id];r()}
+function moveHelp(u){const o=S.ord[S.cur][u.id],lg=o&&o[0]=='M'?o[1]:[],c=curCands(),w=walk(u,lg);
+ const msg=lg.length>=2?'Both legs set. Use Undo to change them.':lg.length==1?(c.length?'Optional second leg: click a green hex (straight on, or turning 60°), or stop here.':'No second leg possible: '+(w.over?'the last hex cost more Mobility than the unit had left, so it must stop (and may only Hold in combat)':w.mob<=0?'the unit has used all its Mobility':S.cfg.stop&&enemyAdj(u.army,w.h)?'it ends next to an enemy, and a unit that enters a hex next to an enemy must stop there':'the way on is blocked by terrain or another unit')+'.'):'Click a green hex to choose where leg 1 ends (a straight line, up to Mobility '+u.t.mob+'; wood and hill cost 2). '+(S.cfg.stop?'A unit that enters a hex next to an enemy must stop there, and f':'F')+'riends block the way unless they are leaving.';
+ return'<p><b>Legs:</b> '+(lg.length?lg.map(([d,n],i)=>(i+1)+'. '+DN[d]+' ×'+n).join(', '):'none yet')+'</p><p>'+msg+(lg.length&&w.over?' <b>Overspent: this unit can only Hold in combat.</b>':'')+'</p><button onclick="undoLeg()" '+(o?'':'disabled')+'>Undo last leg</button><button onclick="clearO(\''+u.id+'\')" '+(o?'':'disabled')+'>Clear order</button>'}
+const oTxt=o=>o[0]=='H'?'Hold':o[0]=='CF'?'Turn to '+DN[o[1]]:o[0]=='M'?'Move to ('+cr(o[2])+')':(o[0]=='FIRE'?'Fire at ':'Melee ')+o[1];
+const oa=o=>JSON.stringify(o).replace(/"/g,'&quot;');
+// ===== drawing =====
+const S0=56,RHO=S0*.5/Math.cos(Math.PI/6),px=h=>X[h]*S0,py=h=>Rr[h]*S0*.866,TF=['#dfe5d0','#7fa46a','#b5563f','#c8b680','#6a9ed6','#5c3d24'],TN=['','wood','village','hill','river','bridge'],PTS=[];
+for(let h=0;h<N;h++)PTS.push([0,1,2,3,4,5].map(k=>{const a=(30+60*k)*Math.PI/180;return(px(h)+RHO*Math.cos(a)).toFixed(1)+','+(py(h)+RHO*Math.sin(a)).toFixed(1)}).join(' '));
+const WS='stroke="#fff" fill="none" stroke-linecap="round"',SY={
+R:'<g fill="#fff"><circle cx="-6" cy="-5" r="2.6"/><circle cx="6" cy="-5" r="2.6"/><circle cx="0" cy="-13" r="2.6"/></g>',
+I:`<path ${WS} stroke-width="2" d="M-8-14L8-2M8-14L-8-2"/>`,
+E:`<path ${WS} stroke-width="1.8" d="M-6-13L6-3M6-13L-6-3"/><circle ${WS} stroke-width="1.4" cx="0" cy="-8" r="9"/>`,
+H:`<circle cx="-4" cy="-8" r="4.5" fill="#fff"/><path ${WS} stroke-width="3" d="M-1-8H10"/><path ${WS} stroke-width="1.4" d="M-8-2L8-14"/>`,
+A:`<circle cx="-4" cy="-8" r="4.5" fill="#fff"/><path ${WS} stroke-width="3" d="M-1-8H10"/>`,
+P:`<circle cx="-3" cy="-8" r="6" fill="#fff"/><path ${WS} stroke-width="3.5" d="M2-8H11"/><path ${WS} stroke-width="2" d="M-10-1.5H10"/>`,
+L:`<path ${WS} stroke-width="2.2" d="M-9-2L9-14"/>`,
+N:`<path ${WS} stroke-width="2.2" d="M-9-2L9-14"/><polygon points="9,-14 3,-13 9,-9" fill="#fff"/>`,
+C:`<path ${WS} stroke-width="3.4" d="M-9-2L9-14"/><path ${WS} stroke-width="1.6" d="M-7-8H7"/>`},sym=k=>SY[k];
+const col=a=>a?'#b03030':'#2f5fa8',cur=u=>({fi:F(u),me:ME(u),mo:MO(u)});
+const tip=u=>`${u.id} ${u.t.n}: Manpower ${u.mp}/${u.t.mp}, Mobility ${u.t.mob}, Range ${u.t.rng}, Fire ${F(u)}, Melee ${ME(u)}, Morale ${MO(u)}, Frontage ${u.t.fro}${u.fl?' (reduced)':''}`;
+function cnt(u,sel,ox,oy){const d=u.f*Math.PI/3,dx=Math.cos(d),dy=-Math.sin(d),ar=[[27.5,0],[21,-6],[21,6]].map(([a,b])=>[dx*a-dy*b,dy*a+dx*b].map(v=>v.toFixed(1)).join(',')).join(' '),it=[...Array(Math.floor(u.mp/5)).fill(4.3),...Array(u.mp%5).fill(2.7)];
+ let cx=-(it.reduce((s,q)=>s+2*q+1.2,0)-1.2)/2,ch='';for(const q of it){cx+=q;ch+=`<circle cx="${cx.toFixed(1)}" cy="14" r="${q}" fill="${q>3?'#1b1b1b':'#fff'}" stroke="${q>3?'#ffd400':'#1b1b1b'}" stroke-width="1.2"/>`;cx+=q+1.2}
+ return`<g transform="translate(${ox!=null?ox:px(u.hex)} ${oy!=null?oy:py(u.hex)})"><title>${tip(u)}</title><rect x="-14" y="-19" width="28" height="26" rx="4" fill="${col(u.army)}" fill-opacity="${u.fl?.6:1}" stroke="${sel?'#ffd400':u.fl?'#ffd88a':'#fff'}" stroke-width="${sel?4:1.6}" ${u.fl?'stroke-dasharray="3 2"':''}/>${sym(u.k)}<text x="-8" y="4.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">${u.k}</text><text x="8" y="4.5" font-size="9" font-weight="700" fill="#fff" text-anchor="middle">${u.mp}</text><polygon points="${ar}" fill="#ffd400" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/>${ch}${u.rt?'<circle cx="12" cy="-17" r="6" fill="#fff"/><text x="12" y="-14" font-size="9" font-weight="700" fill="#b03030" text-anchor="middle">R</text>':''}</g>`}
+function overlay(){const fill=new Map(),ring=new Map(),u=S.sel&&G.by[S.sel];
+ if(S.ph=='deploy'){const a=S.dep=='secret'?S.cur:placing();zone(a).forEach(h=>{if(!G.occ.has(h))fill.set(h,a?'#b0303040':'#2f5fa840')})}
+ if(u&&onb(u)&&S.ph!='deploy'){for(let h=0;h<N;h++){const d=dist(u.hex,h);if(d>=1&&d<=u.t.rng+1&&inArc(u.hex,h,u.f,u.t.fro))fill.set(h,'#3b82f638')}
+  if(S.ph=='orders'&&u.army==S.cur){if(S.sub=='m')curCands().forEach(m=>fill.set(m.end,'#16a34a88'));if(S.sub=='c')legalCombatOrders(u).forEach(o=>{if(o[0]=='FIRE')ring.set(G.by[o[1]].hex,'#dc2626');if(o[0]=='MELEE'&&ME(u)>0)ring.set(G.by[o[1]].hex,'#f97316')})}}
+ return{fill,ring}}
+function markers(){if(S.ph!='orders')return'';let m=lvH();
+ for(const[id,o]of Object.entries(S.ord[S.cur])){const u=G.by[id];if(!u||o[0]=='H')continue;const x=px(u.hex),y=py(u.hex);
+  if(o[0]=='CF'){m+=`<text x="${x+16}" y="${y-26}" font-size="13" font-weight="700" fill="#111" stroke="#fff" stroke-width=".6">turn ${DN[o[1]]}</text>`;continue}
+  const c=o[0]=='M'?'#16a34a':o[0]=='FIRE'?'#dc2626':'#f97316',pts=[[x,y]];
+  if(o[0]=='M'){let h=u.hex;out:for(const[d,n]of o[1])for(let i=0;i<n;i++){const nh=NB[h][d];if(nh<0)break out;h=nh;pts.push([px(h),py(h)]);if(h==o[2])break out}}else{const t=G.by[o[1]].hex;pts.push([px(t),py(t)])}
+  const e=pts[pts.length-1],p=pts[pts.length-2]||pts[0],a=Math.atan2(e[1]-p[1],e[0]-p[0]),pl=pts.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' '),hd=[e,[e[0]-16*Math.cos(a-.45),e[1]-16*Math.sin(a-.45)],[e[0]-16*Math.cos(a+.45),e[1]-16*Math.sin(a+.45)]].map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' '),ds=o[0]=='M'?'':'stroke-dasharray="8 5"';
+  m+=`<g pointer-events="none"><polyline points="${pl}" fill="none" stroke="#000" stroke-width="9" stroke-opacity=".55" stroke-linejoin="round" ${ds}/><polyline points="${pl}" fill="none" stroke="${c}" stroke-width="5" stroke-linejoin="round" ${ds}/><polygon points="${hd}" fill="${c}" stroke="#000" stroke-width="1.5"/></g>`}return m}
+const legendH=()=>['map','scn','orders','result','deploy'].includes(S.ph)?`<div style="display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;margin:4px 0 6px">${[0,1,2,3,5,4].map(i=>`<span><i style="display:inline-block;width:12px;height:12px;background:${TF[i]};border:1px solid #777;vertical-align:-2px"></i> ${TNM[i]}${i==4?' (impassable)':' · move '+MC[i]+(TPI[i]?' · −'+TPI[i]+' to attackers':'')}</span>`).join('')}</div>`:'';
+function boardH(){const ov=overlay();let h='';
+ for(let i=0;i<N;i++){const u0=unitAt(i),u=S.anim||(u0&&u0.army===S.hide)?null:u0,f=ov.fill.get(i),g=ov.ring.get(i),[c,rw]=cr(i);
+  h+=`<g data-h="${i}" style="cursor:pointer"><polygon points="${PTS[i]}" fill="${TF[T[i]]}" stroke="#8a8468" stroke-width=".8"/>${f?`<polygon points="${PTS[i]}" fill="${f}"/>`:''}${g?`<polygon points="${PTS[i]}" fill="none" stroke="${g}" stroke-width="3.5"/>`:''}${objH(i)}${rfH(i)}<text x="${px(i)}" y="${py(i)-24}" font-size="8" text-anchor="middle" fill="${T[i]==2||T[i]==5?'#ffffffcc':'#0007'}">${c},${rw}</text>${T[i]?`<text x="${px(i)}" y="${py(i)+26}" font-size="7" text-anchor="middle" fill="${T[i]==2||T[i]==5?'#ffffffdd':'#0008'}">${TN[T[i]]}</text>`:''}${u?cnt(u,u.id==S.sel):''}</g>`}
+ return`<svg viewBox="${.45*S0} ${.15*S0} ${20.65*S0} ${13.62*S0}" style="width:100%;height:auto;max-height:80vh;background:#cfd6d9;border-radius:6px" onclick="hx(event)">${h}<g id="ul"></g><g id="fx"></g>${markers()}</svg>${legendH()}`}
+// ===== panels =====
+const icon=(k,a)=>`<svg width="22" height="22" viewBox="-13 -13 26 26" style="vertical-align:middle"><rect x="-12" y="-12" width="24" height="24" rx="4" fill="${col(a)}"/><g transform="translate(0 8)">${sym(k)}</g></svg>`;
+const status=u=>u.des?'destroyed':u.off?'off map':[u.rt?'routing':'',u.fl?'reduced':''].filter(Boolean).join(', ')||'ok';
+function statsH(u){const t=u.t;return`<div class="card"><b>${icon(u.k,u.army)} ${u.id} ${t.n}</b> <span class="${'NS'[u.army]}">(${NM[u.army]})</span><br>Manpower <b>${u.mp}/${t.mp}</b> · Mobility ${t.mob} · Range ${t.rng} (hexes between) · Frontage ${t.fro} · Flips at ≤${t.fl} · ${t.fr} francs<br>Facing ${DN[u.f]} · Status ${status(u)}${u.moved?' · moved':''}${u.over?' · overspent (Hold only)':''}
+ <table><tr><th></th><th>Fire</th><th>Melee</th><th>Morale</th></tr><tr style="${u.fl?'':'font-weight:700'}"><td>Full</td><td>${t.fi}</td><td>${t.me}</td><td>${t.mo}</td></tr><tr style="${u.fl?'font-weight:700':''}"><td>Reduced</td><td>${t.rf}</td><td>${t.rm}</td><td>${t.rmo}</td></tr></table></div>`}
+function ctrlH(u){const o=S.ord[S.cur][u.id],B=(l,o2)=>`<button onclick="setO('${u.id}',${oa(o2)})">${l}</button>`;let h=`<p><b>Order:</b> ${o?oTxt(o):'Hold (default)'}</p>`;
+ if(S.sub=='m'){h+=B('Hold',['H'])+' Turn: '+[0,1,2,3,4,5].filter(f=>f!=u.f).map(f=>B(DN[f],['CF',f])).join('')+`${moveHelp(u)}`;}
+ else{const lo=legalCombatOrders(u);h+=B('Hold',['H'])+(lo.some(x=>x[0]=='CF')?' Turn: '+lo.filter(x=>x[0]=='CF').map(x=>B(DN[x[1]],x)).join(''):'')+(u.over?'<p>This unit overspent its Mobility and can only Hold.</p>':atkHelp(u,o))}
+ return h}
+function losBlockers(a,b){const[inter,pairs]=losGeom(a,b),hok=T[a]==3&&T[b]==3,out=[],tn=['','wood','village','hill'];
+ const why=h=>{const us=occ(h);if(us.length){const u=us[0];return{h,tag:u.id,why:(u.army==S.cur?'friendly unit ':'enemy unit ')+u.id+' at ('+cr(h)+')'}}const t=T[h];if(t==1||t==2||(t==3&&!hok))return{h,tag:tn[t],why:tn[t]+' at ('+cr(h)+')'};return null};
+ for(const h of inter){const w=why(h);if(w)out.push(w)}
+ for(const q of pairs)if(q.every(h=>h>=0&&h!=a&&h!=b&&why(h)))q.forEach(h=>{if(!out.some(o=>o.h==h))out.push(why(h))});return out}
+function whyNot(u,t){const d=dist(u.hex,t.hex),lan=u.k=='N',id=t.id+' at ('+cr(t.hex)+')';let viz=null,fr='',ml='';
+ if(u.over)return{text:u.id+' entered a costly hex (overspent) and can only Hold this sub-turn.'};
+ if(F(u)<=0)fr=u.t.n+' has no Fire';else if(u.moved&&!lan)fr='it moved this turn (only lancers can fire after moving)';else if(lan&&d==1)fr='lancers cannot fire at an adjacent target';
+ else if(d-1>u.t.rng)fr='out of range: distance '+d+', but Range '+u.t.rng+' reaches at most distance '+(u.t.rng+1);
+ else if(!inArc(u.hex,t.hex,u.f,u.t.fro))fr='outside its frontage arc (it faces '+DN[u.f]+'; turn it first)';
+ else if(d>1&&!losClear(u.hex,t.hex)){const bl=losBlockers(u.hex,t.hex);viz={a:u.hex,b:t.hex,bl};fr='the line of fire is blocked by '+bl.map(b=>b.why).join(', ')}
+ if(d>1)return{text:'Cannot fire at '+id+': '+(fr||'not allowed')+'. (Melee needs an adjacent target.)',viz};
+ if(ME(u)<=0)ml=u.t.n+' has no Melee';else if(lan&&u.moved)ml='lancers cannot melee after moving';else if(!inArc(u.hex,t.hex,u.f,u.t.fro))ml='outside its frontage arc (it faces '+DN[u.f]+'; turn it first)';
+ return{text:'Cannot attack adjacent '+id+'. Fire: '+(fr||'not allowed')+'. Melee: '+(ml||'not allowed')+'.'}}
+function tryAttack(u,t){const lo=legalCombatOrders(u),f=lo.some(o=>o[0]=='FIRE'&&o[1]==t.id),m=ME(u)>0&&lo.some(o=>o[0]=='MELEE'&&o[1]==t.id);S.losViz=null;
+ if(!f&&!m){const w=whyNot(u,t);S.msg2=w.text;S.losViz=w.viz||null;r();return}
+ const cur=S.ord[S.cur][u.id];S.pref=S.pref||{};const pf=cur&&cur[1]==t.id?cur[0]:(S.pref[u.id]||'FIRE');
+ S.ord[S.cur][u.id]=[(pf=='MELEE'&&m)||!f?'MELEE':'FIRE',t.id];S.msg2='';r()}
+function toggleAtk(id){const u=G.by[id],o=S.ord[S.cur][id];if(!o||(o[0]!='FIRE'&&o[0]!='MELEE'))return;const k=o[0]=='FIRE'?'MELEE':'FIRE';if(legal(u,[k,o[1]])){S.ord[S.cur][id]=[k,o[1]];(S.pref=S.pref||{})[id]=k}r()}
+function atkHelp(u,o){let h='<p>Click an enemy unit on the board to attack it (red ring: can fire, orange ring: can melee). If it cannot be attacked, the game says why.</p>';
+ if(o&&(o[0]=='FIRE'||o[0]=='MELEE')){const t=G.by[o[1]],ot=o[0]=='FIRE'?'MELEE':'FIRE',dm=k=>dmg(k=='FIRE'?F(u):ME(u),u.hex,t.hex);
+  h+='<p><b>Target:</b> '+t.id+' ('+(o[0]=='FIRE'?'firing':'in melee')+', '+dm(o[0])+' damage)</p>';
+  h+=legal(u,[ot,t.id])&&(ot=='FIRE'?F(u)>0:ME(u)>0)?'<button onclick="toggleAtk(\''+u.id+'\')">Switch to '+(ot=='FIRE'?'Fire':'Melee')+' ('+dm(ot)+' damage)</button>':'<small>This unit can only '+(o[0]=='FIRE'?'fire on':'melee')+' this target.</small>'}
+ return h}
+function lvH(){const v=S.losViz;if(!v)return'';let m=`<line x1="${px(v.a)}" y1="${py(v.a)}" x2="${px(v.b)}" y2="${py(v.b)}" stroke="#dc2626" stroke-width="5" stroke-dasharray="2 9" stroke-linecap="round" pointer-events="none"/>`;
+ for(const b of v.bl){const x=px(b.h),y=py(b.h);m+=`<g pointer-events="none"><circle cx="${x}" cy="${y}" r="22" fill="#dc262640" stroke="#dc2626" stroke-width="4"/><text x="${x}" y="${y+8}" font-size="24" font-weight="900" text-anchor="middle" fill="#dc2626" stroke="#fff" stroke-width="2" paint-order="stroke">\u2715</text><text x="${x}" y="${y+36}" font-size="10" font-weight="700" text-anchor="middle" fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke">${b.tag}</text></g>`}return m}
+function rosterH(){return`<div class="card sc"><table><tr><th>Unit</th><th>Manpower</th><th>Mob</th><th>Rng</th><th>Fire</th><th>Melee</th><th>Morale</th><th>Front</th><th>Flip≤</th><th>Hex</th><th>Status</th></tr>${G.units.filter(u=>u.army!==S.hide).map(u=>`<tr class="${u.id==S.sel?'sel':''}${u.alive?'':' dead'}" onclick="select('${u.id}')"><td class="${'NS'[u.army]}">${icon(u.k,u.army)} ${u.id}</td><td>${u.mp}/${u.t.mp}</td><td>${u.t.mob}</td><td>${u.t.rng}</td><td>${F(u)}</td><td>${ME(u)}</td><td>${MO(u)}</td><td>${u.t.fro}</td><td>${u.t.fl}</td><td>${u.hex!=null?cr(u.hex):'-'}</td><td>${status(u)}</td></tr>`).join('')}</table></div>${rosterBox()}`}
+function hdrH(){const b=a=>`<span class="${'NS'[a]}">${NM[a]}: ${fl(a).toFixed(0)} / ${(G.spent[a]*BR(a)).toFixed(0)} francs lost to break</span>`;return`<div class="card">${S.notice?'<i>'+S.notice+'</i><br>':''}${S.msg2?'<div style="background:#fde68a;color:#111;padding:6px 8px;border-radius:4px;margin-bottom:6px"><b>'+esc(S.msg2)+'</b></div>':''}${S.arr&&S.arr.length?'<div style="background:#bbf7d0;color:#111;padding:6px 8px;border-radius:4px;margin-bottom:6px"><b>Reinforcements:</b> '+S.arr.map(esc).join('; ')+'</div>':''}<span style="float:right"><label><input type="checkbox" ${S.noAnim?'':'checked'} onchange="S.noAnim=!this.checked"> animate battles</label> speed ${speedH()}</span><b>Turn ${G.turn}/${S.cfg.tl}</b>${objStatus()} · ${b(0)} · ${b(1)}</div>`}
+const list=(a,l)=>{const c=l?S.lock[a]:S.buy[a];return TL.split('').filter(k=>c[k]).map(k=>c[k]+'× '+TY[k].n).join(', ')||'nothing'};
+function buyH(){const a=S.cur,s1=S.ph=='buy1',t=tot(a),lim=s1?S.cfg.hi[a]:S.cfg.fr[a];
+ return`<h2 class="${'NS'[a]}">${NM[a]}: ${s1?'first purchase':'second purchase'}</h2><p>Spent <b>${t}</b> of ${S.cfg.fr[a]} francs. ${s1?'Spend '+S.cfg.lo[a]+' to '+S.cfg.hi[a]+' now; your opponent will see this list.':'Spend up to '+(S.cfg.fr[a]-t)+' more. Francs left unspent lower the loss needed to break your army ('+S.cfg.brk[a]+'% of francs spent).'}</p>${s1?'':`<p>${NM[1-a]}'s first purchase: ${list(1-a,1)}.</p>`}
+ <div class="card sc"><table><tr><th>Unit</th><th>Francs</th><th>Manpower</th><th>Mobility</th><th>Range</th><th>Fire</th><th>Melee</th><th>Morale</th><th>Frontage</th><th>Flips ≤</th><th>Reduced F/M/Mo</th><th>Buy</th></tr>${TL.split('').map(k=>{const y=TY[k];return`<tr><td>${icon(k,a)} ${y.n}</td><td>${y.fr}</td><td>${y.mp}</td><td>${y.mob}</td><td>${y.rng}</td><td>${y.fi}</td><td>${y.me}</td><td>${y.mo}</td><td>${y.fro}</td><td>${y.fl}</td><td>${y.rf}/${y.rm}/${y.rmo}</td><td><button onclick="chg('${k}',-1)">−</button> ${S.buy[a][k]||0} <button onclick="chg('${k}',1)" ${t+y.fr>lim?'disabled':''}>+</button></td></tr>`}).join('')}</table></div>
+ <button class="pri" onclick="buyDone()" ${s1&&(t<S.cfg.lo[a]||t>S.cfg.hi[a])||t==0?'disabled':''}>Done: hide my army</button>`}
+function sideH(){const a=S.cur,u=S.sel&&G.by[S.sel],mine=G.units.filter(x=>x.army==a&&onb(x)&&!x.rt);
+ return`<h3 class="${'NS'[a]}">${NM[a]}: ${S.sub=='m'?'manoeuvre':'combat'} orders, turn ${G.turn}</h3>`+(u?statsH(u)+(u.army==a&&onb(u)&&!u.rt?`<div class="card">${ctrlH(u)}</div>`:u.army==a?'<div class="card">Routing units move on their own.</div>':'<div class="card">Enemy orders are hidden.</div>'):'<div class="card">Click one of your units (or a roster row). Blue shading shows its arc and range. Unordered units Hold.</div>')+`<p>Orders set: ${Object.keys(S.ord[a]).length} of ${mine.length}</p><div class="card">${Object.entries(S.ord[a]).filter(([i,o])=>o[0]!='H').map(([i,o])=>`<div onclick="select('${i}')" style="cursor:pointer">${i}: ${oTxt(o)}</div>`).join('')||'No orders yet (everything Holds).'}</div><button class="pri" onclick="done()">${S.net?'Done: lock in my orders':'Done: hide my orders'}</button>`}
+function depSideH(){const a=S.dep=='secret'?S.cur:placing(),rem=G.rem[a],u=G.by[S.dsel];
+ return`<h3 class="${'NS'[a]}">${NM[a]} places a unit (${rem.length} left)</h3><div class="card">Facing: ${[0,1,2,3,4,5].map(f=>`<button style="${f==S.df?'background:var(--ac);color:#fff':''}" onclick="S.df=${f};r()">${DN[f]}</button>`).join('')}<br>${S.dep=='secret'?'<button class="pri" onclick="secDone()" '+(rem.length?'disabled':'')+'>Done: hide my deployment</button><br>':''}Pick a unit, then click a shaded hex.${S.dep=='secret'?' Click one of your placed units to pick it up again. Your placement is hidden from the other side.':' Placement is public.'}</div><div class="card">${rem.map(x=>`<button style="${x.id==S.dsel?'background:var(--ac);color:#fff':''}" onclick="S.dsel='${x.id}';r()">${icon(x.k,a)} ${x.id}</button>`).join('')}</div>${u?statsH(u):''}`}
+function r(){const A=document.getElementById('app');let h;
+ if(S.net&&S.net.my){A.innerHTML=netWaitH();return}
+ if(S.relay){A.innerHTML=relayH();return}
+ if(S.wait){A.innerHTML='<div class="gate"><h2>'+S.wait+'</h2><p>This can take from a few seconds to a minute or two. It uses your own Claude usage.</p></div>';return}
+ if(S.gate){const w=S.gate.who;A.innerHTML=`<div class="gate"><h2>Pass the device to <span class="${'NS'[w]}">${NM[w]}</span></h2><p>${S.gate.msg}<br>The other player should look away.</p><button class="pri" onclick="go()">${NM[w]} is ready</button></div>`;return}
+ const p=S.ph;
+ if(p=='start')h=`<h1>Napoleonic Tactical Wargame</h1><div class="card"><p>A turn-based battle on a hex map with no dice: every result comes from unit stats, terrain and positions, and the uncertainty comes from hidden, simultaneous orders. Rules v0.3 (draft), stat set v0.2b.</p><p><b>Key rules.</b> Each turn has a manoeuvre sub-turn and then a combat sub-turn. A unit moves up to two straight legs (the second turning at most 60°) and keeps its facing when it moves; only a Turn order changes it. Range counts the hexes between shooter and target, and adjacent targets can be fired on too. By default each side spends 490 to 560 of 700 francs, shows that first purchase, then spends the rest, and an army breaks when it has lost 45% of the francs it spent, with a 15-turn limit. The setup screens let you change these, the map and the armies.</p><p><b>Reading the board.</b> The yellow arrow is a unit’s facing. Manpower shows as tokens: a large dark chip is 5, a small white chip is 1. A dashed outline means the unit is reduced, and an R badge means it is routing. Orders are hidden: in a two-player game the screen goes blank between players, and unit positions, Manpower and reduced status are always visible but orders are not.</p></div>
+<div class="card"><h3>Choose an opponent</h3><p><b>The built-in AI:</b> <button class="pri" onclick="begin(1)">Play Blue</button><button class="pri" onclick="begin(0)">Play Red</button></p><p><b>An LLM</b> (the built-in Claude, or any LLM by copy and paste): <button class="pri" onclick="begin(1,1)">Play Blue against an LLM</button><button class="pri" onclick="begin(0,1)">Play Red against an LLM</button></p><p><b>Two LLMs:</b> <button class="pri" onclick="beginCC()">LLM against LLM</button></p><p><b>Two players</b> on one device: <button class="pri" onclick="begin(null)">Two players, one device</button></p><p><b>Two players on two devices</b> (you swap coded messages through any chat app): <button class="pri" onclick="hostNet(0)">Host as Blue</button><button class="pri" onclick="hostNet(1)">Host as Red</button><button class="pri" onclick="S.ph='netjoin';S.msg='';r()">Join a game</button></p></div>
+<div class="card"><small>The built-in Claude makes one request per decision from this page, using your own Claude account and usage (no API key); the first request asks your permission. If a request fails, or if you choose copy and paste, the game shows the prompt for you to paste into any LLM and waits for the reply. An LLM also chooses its own army and deployment, and after a battle you can optionally ask for an account of it.</small></div><button onclick="openDev()">Developer mode</button>`;
+ else if(p=='netsetup')h=netSetupH();else if(p=='netjoin')h=netJoinH();else if(p=='dev')h=devH();else if(p=='map')h=mapH();else if(p=='setup')h=setupH();else if(p=='scn'){scBuild();h=scH()}else if(p=='instr')h=instrH();else if(p=='depmode')h=depModeH();else if(p=='buy1'||p=='buy2')h=buyH();
+ else if(p=='reveal')h=`<h2>First purchases revealed</h2>${S.notice?'<p><i>'+S.notice+'</i></p>':''}<div class="card"><b class="N">Blue</b> (${tot(0)} francs): ${list(0)}</div><div class="card"><b class="S">Red</b> (${tot(1)} francs): ${list(1)}</div><button class="pri" onclick="reveal()">Continue to second purchase</button>`;
+ else if(p=='deploy')h=`<div class="row"><div class="main">${boardH()}</div><div class="side">${depSideH()}</div></div>${rosterH()}`;
+ else if(p=='orders')h=hdrH()+`<div class="row"><div class="main">${boardH()}</div><div class="side">${sideH()}</div></div>${rosterH()}`;
+ else if(p=='result'){const u=S.sel&&G.by[S.sel];h=hdrH()+`<div class="row"><div class="main">${boardH()}</div><div class="side">${S.anim?'<button class="pri" onclick="skipAnim()">Skip animation</button> ':''}<h3>${S.sub=='m'?'Manoeuvre':'Combat'} results, turn ${G.turn}</h3><div class="card log">${G.log.map(x=>'<div>'+x+'</div>').join('')||'Nothing happened.'}</div>${u?statsH(u):''}${S.out?`<p><b>${S.out.w<0?'Draw':NM[S.out.w]+' wins'}</b>: ${S.out.why}</p>`:''}<button class="pri" onclick="nxt()" ${S.anim?'disabled':''}>${S.out?'See final result':'Continue'}</button></div></div>${S.anim?'':rosterH()}${vicH()}`}
+ else h=`<h1>${S.out.w<0?'Draw':NM[S.out.w]+' wins'}</h1><p>${S.out.why}</p>${hdrH()}<div class="card">${storyH()}</div><button class="pri" onclick="fresh();r()">New game</button>`+rosterH();
+ A.innerHTML=menuBar()+h}
+document.addEventListener('keydown',e=>{if(S&&S.anim&&(e.key=='Escape'||e.key==' ')){e.preventDefault();skipAnim()}});
+fresh();r();
+</script></body></html>
