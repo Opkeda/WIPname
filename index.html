@@ -155,14 +155,16 @@ function check(){const c=S.cfg,l=[fl(0),fl(1)],p=[l[0]/G.spent[0],l[1]/G.spent[1
 // ===== setup =====
 const tot=a=>TL.split('').reduce((s,k)=>s+(S.buy[a][k]||0)*TY[k].fr,0);
 const dcfg=()=>({fr:[700,700],lo:[490,490],hi:[560,560],brk:[45,45],tl:15,awT:0,awS:0,objs:[],mode:'buy',stop:true});
-function fresh(){lvTeardown();T.splice(0,N,...SYM0);S={cfg:dcfg(),sc:[],scSel:null,mapName:'Symmetrical Waterloo',msg:'',ph:'start',gate:null,buy:[{},{}],lock:[{},{}],cur:0,sel:null,sub:'m',ord:[{},{}],pick:null,reach:null,df:4,dsel:null,out:null}}
+function fresh(){lvTeardown();mbStop();T.splice(0,N,...SYM0);S={cfg:dcfg(),sc:[],scSel:null,mapName:'Symmetrical Waterloo',msg:'',ph:'start',gate:null,buy:[{},{}],lock:[{},{}],cur:0,sel:null,sub:'m',ord:[{},{}],pick:null,reach:null,df:4,dsel:null,out:null}}
 function initGame(){G={units:[],occ:new Map(),turn:0,log:[],by:{},rem:[[],[]],placer:0};
  for(let a=0;a<2;a++)for(const k of TL)for(let i=1;i<=(S.buy[a][k]||0);i++){const t=TY[k],u={id:'BR'[a]+k+i,army:a,k,t,hex:null,f:0,mp:t.mp,fl:false,alive:true,des:false,rt:false,rr:0,off:false,last:null,moved:false,over:false,dsub:0,dstep:0,brk:false};G.units.push(u);G.by[u.id]=u;G.rem[a].push(u)}
  G.spent=[0,1].map(a=>tot(a));const n0=G.rem[0].length,n1=G.rem[1].length;G.placer=n0<n1?0:n1<n0?1:0;G.plan=[null,null];G.face=[null,null];G.secAI=0;S.dep=null;S.ph='depmode';r()}
 const placing=()=>{const p=G.placer;return G.rem[p].length?p:G.rem[1-p].length?1-p:null};
 const zone=a=>{const s=new Set();for(let h=0;h<N;h++){const row=Rr[h];if((a==0?row<=3:row>=13)&&T[h]!=4)s.add(h)}return s};
 // ===== built-in AI (port of the heuristic agent) =====
-const frpm=u=>u.t.fr/u.t.mp,rnd=()=>Math.random(),SH={I:.3,G:.1,R:.08,A:.1,P:.07,H:.05,L:.08,N:.1,C:.12};
+// AI improvements can be switched on per army in AIP.imp (used by the benchmark harness).
+const ix=(a,n)=>!!(AIP.imp&&AIP.imp[a]&&AIP.imp[a][n]);
+const frpm=u=>u.t.fr/u.t.mp,rnd=()=>ix(0,'norand')&&ix(1,'norand')?.5:Math.random(),SH={I:.3,G:.1,R:.08,A:.1,P:.07,H:.05,L:.08,N:.1,C:.12};
 function aiBuy(a,lim){const c=S.buy[a];for(;;){const t=tot(a),o=Object.keys(SH).filter(k=>TY[k].fr<=lim-t);if(!o.length)break;const sc=k=>SH[k]-(c[k]||0)*TY[k].fr/(t||1);c[o.reduce((p,q)=>sc(q)>sc(p)?q:p)]=(c[o.reduce((p,q)=>sc(q)>sc(p)?q:p)]||0)+1}}
 function aiPlan(a){const rw=a?[13,14,15]:[3,2,1],sl=r=>[...Array(20)].map((_,i)=>idx(i+1,r)).filter(h=>T[h]!=4).sort((x,y)=>(T[x]==1)-(T[y]==1)||Math.abs(X[x]-10.5)-Math.abs(X[y]-10.5)||x-y);
  const us=G.rem[a],P={},used=new Set(),take=(u,l)=>{const h=l.find(h=>!used.has(h));if(h!=null){used.add(h);P[u.id]=h}};
@@ -173,26 +175,40 @@ function aiPlace(a){const P=G.plan[a]||(G.plan[a]=aiPlan(a)),us=G.rem[a],u=us.fi
  let bf=0,bd=1e9;for(let f=0;f<6;f++){const d=Math.abs((f*60+(u.t.fro%2==0?30:0)-(a?90:270)+540)%360-180);if(d<bd-1e-9){bf=f;bd=d}}
  put(u,h,G.face[a]&&G.face[a][u.id]!=null?G.face[a][u.id]:bf);G.rem[a]=us.filter(x=>x!==u);G.placer=1-a}
 function fireFrom(u,h,f,th,sk){const d=dist(h,th);return d>=1&&!(d==1&&ME(u)>0)&&d-1<=u.t.rng&&F(u)>0&&inArc(h,th,f,u.t.fro)&&(d==1||losClear(h,th,sk))}
-function attVal(u,h,e,kind){const dm=dmg(kind=='fire'?F(u):ME(u),h,e.hex);if(dm<=0)return-1;const g=e.t.fr*Math.min(dm,e.mp)/e.t.mp+(dm>=MO(e)?.3*e.t.fr*e.mp/e.t.mp:0);let ret=0;
+function attVal(u,h,e,kind,prior){const dm=dmg(kind=='fire'?F(u):ME(u),h,e.hex);if(dm<=0)return-1;let g;
+ if(prior==null||!ix(u.army,'focus'))g=e.t.fr*Math.min(dm,e.mp)/e.t.mp+(dm>=MO(e)?.3*e.t.fr*e.mp/e.t.mp:0);
+ else{const left=Math.max(0,e.mp-prior);g=e.t.fr*Math.min(dm,left)/e.t.mp+(prior+dm>=MO(e)&&prior<MO(e)?.3*e.t.fr*e.mp/e.t.mp:0);if(left<=0)return-1}
+ let ret=0;
  if(inArc(e.hex,h,e.f,e.t.fro)){const d=dist(h,e.hex);if(kind=='fire'){if(F(e)>0&&!(d==1&&ME(e)>0)&&d-1<=e.t.rng&&(d==1||losClear(e.hex,h,u.hex)))ret=.5*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h))}else if(ME(e)>0&&!(MO(u)>MO(e)&&dm>=MO(e)))ret=.6*frpm(u)*Math.min(u.mp,dmg(ME(e),e.hex,h))}
  return g-AIP.risk[u.army]*ret}
-function aiThreat(u,h,f,foes){let t=0;for(const e of foes){const d=dist(e.hex,h);if(F(e)>0&&!(d==1&&ME(e)>0)&&d-1<=e.t.rng&&inArc(e.hex,h,e.f,e.t.fro)&&(d==1||losClear(e.hex,h,u.hex)))t+=.5*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h));if(ME(e)>0&&d<=e.t.mob+1&&!inArc(h,e.hex,f,u.t.fro))t+=.4*frpm(u)*Math.min(u.mp,ME(e))}return t}
+function aiThreat(u,h,f,foes){let t=0;for(const e of foes){const d=dist(e.hex,h);if(F(e)>0&&!(d==1&&ME(e)>0)&&d-1<=e.t.rng&&inArc(e.hex,h,e.f,e.t.fro)&&(d==1||losClear(e.hex,h,u.hex)))t+=.5*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h));if(ix(u.army,'mfthreat')&&F(e)>0&&ME(e)<=0&&e.t.mob>1&&d-1>e.t.rng&&d-1<=e.t.rng+e.t.mob-1&&inArc(e.hex,h,e.f,e.t.fro))t+=.3*frpm(u)*Math.min(u.mp,dmg(F(e),e.hex,h));
+  if(ME(e)>0&&d<=e.t.mob+1&&!inArc(h,e.hex,f,u.t.fro))t+=.4*frpm(u)*Math.min(u.mp,ME(e))}return t}
 function aiPos(u,h,f,moved,over,foes,left){let att=0;
  if(!over)for(const e of foes){const d=dist(h,e.hex);if(d>u.t.rng+1)continue;if((!moved||u.k=='N'||left>=1)&&fireFrom(u,h,f,e.hex,u.hex))att=Math.max(att,attVal(u,h,e,'fire'));if(d==1&&ME(u)>0&&inArc(h,e.hex,f,u.t.fro))att=Math.max(att,attVal(u,h,e,'melee'))}
  if(moved)att*=.75;const D=Math.min(...foes.map(e=>dist(h,e.hex))),want='HAP'.includes(u.k)?u.t.rng+1:u.k=='R'?3:1,tb=(T[h]==1||T[h]==2||T[h]==3)&&!'LNC'.includes(u.k)?1.5:0;
- const tg=(G.aiObj||{})[u.id],ob=tg!=null?-1.5*dist(h,tg)+(h==tg?5:0):0;const ag=AIP.aggr[u.army];return att-(tg!=null?ag/2:ag)*Math.max(0,D-want)-AIP.risk[u.army]*aiThreat(u,h,f,foes)+tb+ob+rnd()*.3}
+ const tg=(G.aiObj||{})[u.id],ob=tg!=null?-1.5*dist(h,tg)+(h==tg?5:0):0;const rt=ix(u.army,'retreat')&&u.fl,ag=AIP.aggr[u.army]*(rt?.3:1),rk=AIP.risk[u.army]*(rt?2:1);return att-(tg!=null?ag/2:ag)*Math.max(0,D-want)-rk*aiThreat(u,h,f,foes)+tb+ob+rnd()*.3}
 function aiObjAssign(a){const out={},own=G.units.filter(u=>u.army==a&&onb(u)&&!u.rt),taken=new Set();
  for(const o of S.cfg.objs)for(const t of o.hexes){let u=own.find(x=>x.hex==t&&!taken.has(x.id));if(!u)u=own.filter(x=>!taken.has(x.id)&&!'HAP'.includes(x.k)).sort((p,q)=>dist(p.hex,t)-dist(q.hex,t))[0];if(u){taken.add(u.id);out[u.id]=t}}return out}
 function aiMan(a){const foes=G.units.filter(u=>u.army!=a&&onb(u)),out={},claimed=new Set();if(!foes.length)return out;G.aiObj=aiObjAssign(a);
  for(const u of G.units.filter(x=>x.army==a&&onb(x)&&!x.rt)){const cs=[[['H'],u.hex,u.f,false,false]];for(let f=0;f<6;f++)if(f!=u.f)cs.push([['CF',f],u.hex,f,false,false]);
-  const mv=reach(u).filter(m=>!m.dt&&!claimed.has(m.end)).map(m=>({m,c:-((G.aiObj&&G.aiObj[u.id]!=null)?dist(m.end,G.aiObj[u.id]):Math.min(...foes.map(e=>dist(m.end,e.hex))))+.3*(T[m.end]==2||T[m.end]==3)})).sort((x,y)=>y.c-x.c).slice(0,14);
+  const rtr=ix(a,'retreat')&&u.fl,mv=reach(u).filter(m=>(ix(a,'dtime')||!m.dt)&&!claimed.has(m.end)).map(m=>({m,c:(rtr?1:-1)*((G.aiObj&&G.aiObj[u.id]!=null)?dist(m.end,G.aiObj[u.id]):Math.min(...foes.map(e=>dist(m.end,e.hex))))+.3*(T[m.end]==2||T[m.end]==3)})).sort((x,y)=>y.c-x.c).slice(0,ix(a,'cands')?60:14);
   for(const{m}of mv)cs.push([['M',m.legs,m.end],m.end,u.f,true,m.over,m.left]);
   let best=cs[0],bs=-1e9;for(const c of cs){const s=aiPos(u,c[1],c[2],c[3],c[4],foes,c[5]);if(s>bs){bs=s;best=c}}
   out[u.id]=best[0];if(best[0][0]=='M')claimed.add(best[0][2])}return out}
-function aiCom(a){const foes=G.units.filter(u=>u.army!=a&&onb(u)),out={};
- for(const u of G.units.filter(x=>x.army==a&&onb(x)&&!x.rt)){let best=['H'],bs=0;
+function aiCom(a){const foes=G.units.filter(u=>u.army!=a&&onb(u)),out={},mine=G.units.filter(x=>x.army==a&&onb(x)&&!x.rt);
+ if(!ix(a,'focus')){
+ for(const u of mine){let best=['H'],bs=0;
   for(const o of legalCombatOrders(u)){let s;if(o[0]=='FIRE'||o[0]=='MELEE')s=attVal(u,u.hex,G.by[o[1]],o[0]=='FIRE'?'fire':'melee');else if(o[0]=='CF')s=.9*(aiThreat(u,u.hex,u.f,foes)-aiThreat(u,u.hex,o[1],foes))-.05;else continue;s+=rnd()*.06;if(s>bs){bs=s;best=o}}
   out[u.id]=best}return out}
+ // Focus fire: units are assigned one at a time, each knowing how much damage the others have already been given for the same target, so damage is pooled to cross a target's Morale and is not wasted on a target already doomed.
+ const dealt={},chosen={},opts={},cdm=(u,o)=>dmg(o[0]=='FIRE'?F(u):ME(u),u.hex,G.by[o[1]].hex);
+ for(const u of mine)opts[u.id]=legalCombatOrders(u);
+ const val=(u,o)=>{if(o[0]=='FIRE'||o[0]=='MELEE')return attVal(u,u.hex,G.by[o[1]],o[0]=='FIRE'?'fire':'melee',dealt[o[1]]||0);if(o[0]=='CF')return .9*(aiThreat(u,u.hex,u.f,foes)-aiThreat(u,u.hex,o[1],foes))-.05;return null};
+ const order=mine.map(u=>({u,v:Math.max(0,...opts[u.id].map(o=>{const x=val(u,o);return x==null?0:x}))})).sort((p,q)=>q.v-p.v).map(x=>x.u);
+ for(let pass=0;pass<3;pass++)for(const u of order){const pr=chosen[u.id];if(pr&&(pr[0]=='FIRE'||pr[0]=='MELEE'))dealt[pr[1]]-=cdm(u,pr);
+  let best=['H'],bs=0;for(const o of opts[u.id]){const s=val(u,o);if(s==null)continue;const t=s+rnd()*.06;if(t>bs){bs=t;best=o}}
+  chosen[u.id]=best;if(best[0]=='FIRE'||best[0]=='MELEE')dealt[best[1]]=(dealt[best[1]]||0)+cdm(u,best)}
+ for(const u of mine)out[u.id]=chosen[u.id]||['H'];return out}
 // ===== Claude (LLM) opponent: uses the viewer's own Claude usage via the page 'sample' capability, with copy-paste fallback =====
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const RS=`RULES (v0.2 with these house rules). Board 20 columns x 15 rows, hex (col,row), row 1 = north/top. Directions E,NE,NW,W,SW,SE. Neighbours: E(c+1,r) W(c-1,r); odd rows: NE(c,r-1) NW(c-1,r-1) SE(c,r+1) SW(c-1,r+1); even rows: NE(c+1,r-1) NW(c,r-1) SE(c+1,r+1) SW(c,r+1).
@@ -423,7 +439,8 @@ const vicH=()=>S.out&&!S.anim&&!S.vicHide?`<div class="vic" role="dialog" aria-m
 // ===== developer mode: stats editor and headless simulations =====
 const SF={francs:'fr',manpower:'mp',mobility:'mob',range:'rng',fire:'fi',melee:'me',morale:'mo',frontage:'fro',flip:'fl',rfire:'rf',rmelee:'rm',rmorale:'rmo'};
 const ARCH={balanced:{I:.3,G:.1,R:.08,A:.1,P:.07,H:.05,L:.08,N:.1,C:.12},line_mass:{I:.7,A:.15,R:.1,L:.05},guard:{G:.6,A:.15,C:.15,R:.1},cavalry:{C:.35,N:.3,L:.2,H:.15},gunline:{P:.3,A:.25,I:.35,R:.1},skirmish:{R:.5,H:.15,L:.15,I:.2},lancers:{N:.6,I:.3,H:.1},raiders:{L:.3,H:.22,R:.15,I:.33},combined:{R:.22,A:.14,H:.08,C:.2,L:.1,N:.08,I:.18}};
-const PROF={balanced:{aggr:2,risk:.7},aggressive:{aggr:3.2,risk:.3},cautious:{aggr:1,risk:1.2}},AIP={aggr:[2,2],risk:[.7,.7]};
+// AI temperament: aggr = pull toward the enemy per hex of distance, risk = weight on the damage a position could suffer. Tuned by self-play (about 2 games in 3 against the old default, now called classic).
+const PROF={balanced:{aggr:.5,risk:1.3},aggressive:{aggr:1.2,risk:.8},cautious:{aggr:.3,risk:1.8},classic:{aggr:2,risk:.7}},AIP={aggr:[.5,.5],risk:[1.3,1.3],imp:[{cands:1},{cands:1}]};
 function snapStats(){const ty={};for(const k of TL)ty[k]=Object.assign({},TY[k]);return{ty,mc:MC.slice(),tpi:TPI.slice(),tpf:TPF.slice()}}
 function applyStats(sn){for(const k of TL)Object.assign(TY[k],sn.ty[k]);sn.mc.forEach((v,i)=>{MC[i]=v});sn.tpi.forEach((v,i)=>{TPI[i]=v});sn.tpf.forEach((v,i)=>{TPF[i]=v})}
 const DEF0=snapStats();
@@ -465,7 +482,7 @@ function simGame(job,stats,cust){const sS=S,sG=G;try{S={cfg:job.cfg,sub:'m',ord:
   for(let t=1;t<=S.cfg.tl&&!out;t++){G.turn=t;startTurn();S.sub='m';arrivals('m');manoeuvre(Object.assign({},aiMan(0),aiMan(1)));G.log.length=0;out=check();if(out)break;S.sub='c';arrivals('c');combat(Object.assign({},aiCom(0),aiCom(1)));G.log.length=0;out=check()}
   if(!out)out={w:-1,why:'turn limit: unfinished'};
   return{out,turns:G.turn,loss:[fl(0),fl(1)],spent:G.spent.slice(),units:G.units.map(u=>({k:u.k,fr:u.t.fr,lost:u.des?u.t.fr:u.t.fr*(u.t.mp-Math.max(u.mp,0))/u.t.mp,des:!!u.des,nb:u.nb||0,dealt:u.dealt||0,dF:u.dF||0,dM:u.dM||0,kills:u.kills||0}))}}
- finally{S=sS;G=sG;applyStats(cust);AIP.aggr=[2,2];AIP.risk=[.7,.7]}}
+ finally{S=sS;G=sG;applyStats(cust);AIP.aggr=[PROF.balanced.aggr,PROF.balanced.aggr];AIP.risk=[PROF.balanced.risk,PROF.balanced.risk]}}
 const cloneCfg=c=>JSON.parse(JSON.stringify(c));
 function simJob(i,o){const sw=o.swap&&i%2==1,aS=sw?1:0,arch=[null,null],prof=[null,null];arch[aS]=pickArch(o.ar[0]);arch[1-aS]=pickArch(o.ar[1]);prof[aS]=o.pf[0];prof[1-aS]=o.pf[1];return{cfg:cloneCfg(o.cfg),sc:o.mode=='scn'?o.sc:null,arch,prof,aSide:aS}}
 const newAcc=()=>({n:0,w:[0,0,0],why:{},turns:0,lossP:[0,0],ab:{A:0,B:0,D:0},arch:{},prof:{},ty:{},lw:0,ll:0,nw:0});
@@ -519,16 +536,16 @@ function enc(o){const b=new TextEncoder().encode(JSON.stringify(o)),k=new TextEn
 function dec(t){try{const m=String(t).replace(/\s+/g,'').replace(/^["'\u201c]|["'\u201d]$/g,'').match(/^NAP1:([A-Za-z0-9+\/=]+):([0-9a-f]+):(\d+)$/);if(!m)return null;const q=atob(m[1]),k=new TextEncoder().encode(NK),off=+m[3],b=new Uint8Array(q.length);let h=2166136261;for(let i=0;i<q.length;i++){b[i]=q.charCodeAt(i)^k[(i+off)%k.length];h=Math.imul(h^b[i],16777619)>>>0}if(h.toString(16)!==m[2])return null;return JSON.parse(new TextDecoder().decode(b))}catch(e){return null}}
 function netSig(){let h=2166136261;const t=G.units.map(u=>u.id+':'+u.hex+':'+u.f+':'+u.mp+':'+(u.fl?1:0)+(u.rt?1:0)+(u.alive?1:0)).join(',')+'|'+G.turn+S.sub;for(let i=0;i<t.length;i++)h=Math.imul(h^t.charCodeAt(i),16777619)>>>0;return h.toString(16)}
 function hostNet(me){S.net={me,host:true,sid:Math.random().toString(36).slice(2,10),seq:1,in:{},my:null,out:'',last:'',msg:'',warn:'',sent:false};S.llm=false;S.cc=false;S.ai=null;S.ins=['',''];S.man=[false,false];openMap()}
-function netShowSetup(next){const N=S.net;N.sent=true;N.next=next;N.setup=enc({v:1,t:'setup',sid:N.sid,host:N.me,map:expMap(),name:S.mapName,script:exportScript(),stats:devScript()});if(N.live){lvHostOpen();S.ph='netlivewait';r();return}S.ph='netsetup';r()}
+function netShowSetup(next){const N=S.net;N.sent=true;N.next=next;N.setup=enc({v:1,t:'setup',sid:N.sid,host:N.me,map:expMap(),name:S.mapName,script:exportScript(),stats:devScript()});if(N.mail){mbCreate();return}if(N.live){lvHostOpen();S.ph='netlivewait';r();return}S.ph='netsetup';r()}
 function netSetupH(){const N=S.net;return`<h2>Two devices: send the setup</h2><div class="card"><p>You are playing <b class="${'NS'[N.me]}">${NM[N.me]}</b>. Send this coded message to your opponent through any chat app. They choose “Join a game” on the start screen and paste it. Then press Start here. The message contains the map, the rules settings and any scripted units, but nothing is hidden in it.</p><textarea id="nsetup" readonly rows="5" style="width:100%;font:12px monospace">${N.setup}</textarea><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('nsetup').value)">Copy the message</button> <button class="pri" onclick="S.net.next()">Start</button></div>`}
 function netJoinH(){return`<h2>Join a two-device game</h2><div class="card"><p>Paste the coded setup message your host sent you. You will play the other side.</p>${S.msg?'<p><b>'+S.msg+'</b></p>':''}<textarea id="njoin" rows="5" style="width:100%;font:12px monospace" placeholder="NAP1:..."></textarea><br><button onclick="S.ph='netcoded';S.msg='';r()">Back</button> <button class="pri" onclick="netJoin()">Join</button></div>`}
 function netJoin(){netJoinFrom(document.getElementById('njoin').value,false)}
-function netJoinFrom(txt,live){const m=dec(txt);if(!m||m.t!=='setup'||m.v!==1){S.msg='That is not a game setup message from a host.';r();return false}
+function netJoinFrom(txt,live,opt){const m=dec(txt);if(!m||m.t!=='setup'||m.v!==1){S.msg='That is not a game setup message from a host.';r();return false}
  const mp=parseMap(m.map);if(mp)T.splice(0,N,...mp.t);S.mapName=m.name||S.mapName;if(m.stats)loadDevScript(m.stats);
  if(!loadScript(m.script)){S.msg='The setup script could not be read.';r();return false}
- S.net={me:1-m.host,host:false,sid:m.sid,seq:1,in:{},my:null,out:'',last:'',msg:'',warn:'',sent:true,live:!!live};S.llm=false;S.cc=false;S.ai=null;S.ins=['',''];S.man=[false,false];S.msg='';
+ S.net={me:opt&&opt.me!=null?opt.me:1-m.host,host:!!(opt&&opt.me!=null&&opt.me===m.host),sid:m.sid,seq:1,in:{},my:null,out:'',last:'',msg:'',warn:'',sent:true,live:!!live,mail:!!(opt&&opt.mail),code:(opt&&opt.code)||''};S.llm=false;S.cc=false;S.ai=null;S.ins=['',''];S.man=[false,false];S.msg='';
  if(S.cfg.mode=='place'){S.scSlot=null;scStart()}else startBuying();return true}
-function netSubmit(k,d){const N=S.net;N.my={k,d};N.mySig=k=='ord'?netSig():null;const m={v:1,sid:N.sid,seq:N.seq,from:N.me,k,d};if(N.mySig)m.h=N.mySig;N.out=N.last=enc(m);(N.hist=N.hist||{})[N.seq]=N.out;if(N.live)lvSend(N.out);N.msg='';netTry();if(!N.my&&!N.live)N.msg='Your opponent’s message had already arrived, so this step is done. Your opponent still needs your message: open this panel and send it to them.';r()}
+function netSubmit(k,d){const N=S.net;N.my={k,d};N.mySig=k=='ord'?netSig():null;const m={v:1,sid:N.sid,seq:N.seq,from:N.me,k,d};if(N.mySig)m.h=N.mySig;N.out=N.last=enc(m);(N.hist=N.hist||{})[N.seq]=N.out;if(N.live)lvSend(N.out);if(N.mail)mbSend(N.seq,N.out);N.msg='';netTry();if(!N.my&&!N.live&&!N.mail)N.msg='Your opponent’s message had already arrived, so this step is done. Your opponent still needs your message: open this panel and send it to them.';r()}
 function netTry(){const N=S.net;if(!N||!N.my)return;const th=N.in[N.seq];if(!th)return;
  if(th.k!=N.my.k){N.warn='The opponent’s message is for a different step ('+th.k+') than yours ('+N.my.k+'): the two games are out of step.';return}
  const k=N.my.k,mine=N.my.d,theirs=th.d;N.warn=th.h&&N.mySig&&th.h!==N.mySig?'Warning: the two games have drifted out of sync (different positions at the start of this sub-turn).':'';N.my=null;N.out='';N.msg='';delete N.in[N.seq];N.seq++;netDone(k,mine,theirs)}
@@ -552,7 +569,7 @@ function netDone(k,mine,theirs){const me=S.net.me;
  else if(k=='ord'){S.ord[me]=mine||{};S.ord[1-me]=theirs||{};resolve()}}
 function netWaitCodedH(){const N=S.net,st={buy1:'your first purchase',deploy:'your deployment',ord:'your orders'}[N.my.k];
  return`<div class="card"><h2>Waiting for your opponent</h2><p>You have locked in ${st}. Send this coded message to your opponent through any chat app, then paste theirs below. The contents cannot be read on screen.</p><textarea id="nout" readonly rows="4" style="width:100%;font:12px monospace">${N.out}</textarea><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('nout').value)">Copy my message</button><p>Paste your opponent’s coded message:</p><textarea id="nin" rows="4" style="width:100%;font:12px monospace" placeholder="NAP1:..."></textarea><br><button class="pri" onclick="netApply()">Apply their message</button> <button onclick="goMenu(true)">Abandon the game</button>${N.msg?'<p><b>'+esc(N.msg)+'</b></p>':''}${N.warn?'<p><b>'+esc(N.warn)+'</b></p>':''}</div>`}
-const netPanel=()=>{const N=S.net;if(!N||!N.sid)return'';return(N.live?lvBarH():'')+(N.my?'':netPanelCoded())};const netPanelCoded=()=>{const N=S.net;return`<details class="card" ${N.msg||N.warn?'open':''}><summary>Two-device connection: you are ${NM[N.me]}, step ${N.seq}${N.in[N.seq]?' (your opponent’s next message has already arrived)':''}${N.warn?' (warning)':''}</summary><p><small>If your opponent finishes first you can paste their message now; otherwise you will be asked for it after you lock in your choices. Your last message, in case it needs sending again:</small></p><textarea readonly rows="2" style="width:100%;font:12px monospace">${N.last}</textarea><textarea id="nin2" rows="2" style="width:100%;font:12px monospace" placeholder="Paste your opponent’s message here (NAP1:...)"></textarea><br><button onclick="netApply()">Apply their message</button>${N.msg?'<p><b>'+esc(N.msg)+'</b></p>':''}${N.warn?'<p><b>'+esc(N.warn)+'</b></p>':''}</details>`};
+const netPanel=()=>{const N=S.net;if(!N||!N.sid)return'';return(N.live?lvBarH():N.mail?mbBarH():'')+(N.my?'':netPanelCoded())};const netPanelCoded=()=>{const N=S.net;return`<details class="card" ${N.msg||N.warn?'open':''}><summary>Two-device connection: you are ${NM[N.me]}, step ${N.seq}${N.in[N.seq]?' (your opponent’s next message has already arrived)':''}${N.warn?' (warning)':''}</summary><p><small>If your opponent finishes first you can paste their message now; otherwise you will be asked for it after you lock in your choices. Your last message, in case it needs sending again:</small></p><textarea readonly rows="2" style="width:100%;font:12px monospace">${N.last}</textarea><textarea id="nin2" rows="2" style="width:100%;font:12px monospace" placeholder="Paste your opponent’s message here (NAP1:...)"></textarea><br><button onclick="netApply()">Apply their message</button>${N.msg?'<p><b>'+esc(N.msg)+'</b></p>':''}${N.warn?'<p><b>'+esc(N.warn)+'</b></p>':''}</details>`};
 // ===== two devices: live connection (WebRTC through PeerJS, both players online at once) =====
 // Uses the same coded messages as the copy-and-paste mode, but sends them over a direct connection.
 let LV={status:'idle',err:'',code:'',role:'',lastSeen:0};
@@ -612,15 +629,105 @@ function lvTick(){if(LV.conn&&LV.conn.open){try{LV.conn.send({t:'ping'})}catch(e
  else if(LV.role==='join'&&LV.status!=='error')lvConnect();
  else if(LV.role==='host'&&LV.peer&&LV.peer.disconnected&&!LV.peer.destroyed){try{LV.peer.reconnect()}catch(e){}}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&LV.role)lvTick()});
-function lvAuto(){try{const q=new URLSearchParams(location.search).get('join');if(q){S.ph='netlive';liveJoin(q)}}catch(e){}}
+function lvAuto(){try{const q=new URLSearchParams(location.search),j=q.get('join'),g=q.get('game'),rl=q.get('relay');if(j){S.ph='netlive';liveJoin(j)}else if(g){if(rl&&!mbUrl())mbSetUrl(rl,true);S.ph='netmail';mbOpen(g,null)}}catch(e){}}
 const lvLink=()=>{try{return/^https?:$/.test(location.protocol)?location.origin+location.pathname+'?join='+LV.code:''}catch(e){return''}};
 const netCodedH=()=>`<h2>Two devices: coded messages</h2><div class="card"><p>You swap coded messages through any chat app. The host sets up the game and sends a setup message; after that you swap one message per step.</p><button class="pri" onclick="hostNet(0)">Host as Blue</button><button class="pri" onclick="hostNet(1)">Host as Red</button><button class="pri" onclick="S.ph='netjoin';S.msg='';r()">Join a game</button></div><button onclick="S.ph='start';S.msg='';r()">Back</button>`;
 const netLiveH=()=>`<h2>Two devices: live play</h2><div class="card"><p>Both players need to be online at the same time. One player hosts and gets a 6-character code (and a link); the other joins with it. There is nothing to copy and paste during the game.</p>${S.msg?'<p><b>'+esc(S.msg)+'</b></p>':''}<p><b>Host:</b> <button class="pri" onclick="liveHost(0)">Host as Blue</button><button class="pri" onclick="liveHost(1)">Host as Red</button></p><p><b>Join:</b> <input id="lvcode" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" style="font:20px monospace;letter-spacing:4px;width:8em;text-transform:uppercase" onkeydown="if(event.key=='Enter')liveJoin(this.value)"> <button class="pri" onclick="liveJoin(document.getElementById('lvcode').value)">Join</button></p><small>Uses a free public service to introduce the two devices, then connects them directly. If it will not connect on your networks, use Coded messages.</small></div><button onclick="S.ph='start';S.msg='';r()">Back</button>`;
 const liveWaitH=()=>{const N=S.net,k=lvLink();return`<h2>Waiting for your opponent</h2><div class="card"><p>You are playing <b class="${'NS'[N.me]}">${NM[N.me]}</b>. Your opponent opens the game, chooses Two players on two devices, then Live play, then Join, and enters this code:</p><p style="font-size:34px;letter-spacing:6px;font-family:monospace;margin:6px 0"><b>${LV.code||'······'}</b></p>${k?'<p>or opens this link:<br><input readonly id="lvlink" value="'+esc(k)+'" style="width:100%;font:12px monospace"><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'lvlink\').value)">Copy the link</button></p>':''}<p id="lvstat"><b>${esc(lvStatusText())}</b></p><p><small>The game starts by itself when they join. Keep this page open.</small></p><button onclick="goMenu(true)">Cancel</button></div>`};
 const liveJoinH=()=>`<h2>Joining a live game</h2><div class="card"><p>Game code <b style="font-family:monospace;letter-spacing:3px">${esc(LV.code)}</b></p><p id="lvstat"><b>${esc(lvStatusText())}</b></p>${LV.status==='error'?'<button class="pri" onclick="liveJoin(LV.code)">Try again</button> ':''}<button onclick="goMenu(true)">Cancel</button></div>`;
 const lvBarH=()=>`<div class="card" style="padding:4px 10px;font-size:13px">Live game: you are <b class="${'NS'[S.net.me]}">${NM[S.net.me]}</b> · <span id="lvstat">${esc(lvStatusText())}</span></div>`;
-function netWaitH(){const N=S.net;if(!N.live)return netWaitCodedH();const st={buy1:'your first purchase',deploy:'your deployment',ord:'your orders'}[N.my.k];
+function netWaitH(){const N=S.net;if(N.mail)return mbWaitH();if(!N.live)return netWaitCodedH();const st={buy1:'your first purchase',deploy:'your deployment',ord:'your orders'}[N.my.k];
  return lvBarH()+`<div class="card"><h2>Waiting for your opponent</h2><p>You have locked in ${st}. The game continues by itself as soon as your opponent has done the same.</p><button onclick="goMenu(true)">Abandon the game</button></div><details class="card"><summary>Connection trouble? Switch to coded messages</summary><p><small>This works at any step: send the message below to your opponent and paste theirs.</small></p>${netWaitCodedH()}</details>`}
+// ===== two devices: turns hours apart (a mailbox on a free Firebase Realtime Database, plain REST, no account in the page) =====
+// Each side writes its coded message for step N once, to /nwg/<code>/msgs/s<N>_<side>. The game is deterministic, so
+// opening the game later replays the stored messages and arrives at exactly the same position.
+const MB_DEFAULT_URL='';
+let MB={tm:0,skip:0,seen:[0,0],busy:false,err:'',okAt:0,sw:0,rp:false,pick:null,test:''};
+const mbNorm=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+function mbCode(){let c='';const a=new Uint8Array(8);crypto.getRandomValues(a);for(const x of a)c+=LV_AL[x%LV_AL.length];return c}
+function mbUrl(){let u='';try{u=localStorage.getItem('nwgRelay')||''}catch(e){}return String(u||MB_DEFAULT_URL).trim().replace(/\/+$/,'')}
+function mbSetUrl(v,quiet){v=String(v||'').trim().replace(/\/+$/,'');if(v&&!/^https:\/\/[^\s\/]+\.[^\s\/]+/.test(v)){S.msg='That does not look like a database address (it should start with https://).';r();return false}
+ try{if(v)localStorage.setItem('nwgRelay',v);else localStorage.removeItem('nwgRelay')}catch(e){}if(!quiet){S.msg=v?'Relay saved.':'Relay cleared.';r()}return true}
+async function mbReq(m,p,b){const u=mbUrl();if(!u){const e=new Error('no relay');e.code='norelay';throw e}
+ const ac=typeof AbortController==='function'?new AbortController():null,tm=ac?setTimeout(()=>ac.abort(),15000):0;
+ try{const rs=await fetch(u+'/nwg/'+p+'.json',{method:m,cache:'no-store',signal:ac?ac.signal:undefined,headers:b!==undefined?{'Content-Type':'application/json'}:{},body:b!==undefined?JSON.stringify(b):undefined});
+  if(!rs.ok){const e=new Error('HTTP '+rs.status);e.status=rs.status;throw e}return await rs.json()}finally{if(tm)clearTimeout(tm)}}
+function mbErrText(e){if(e&&e.code==='norelay')return'No relay address is set yet.';if(e&&(e.status===401||e.status===403))return'The relay refused the request. Check the database rules (see the setup guide).';
+ if(e&&e.status===404)return'The relay address was not found. Check the address.';if(e&&e.name==='AbortError')return'The relay did not answer in time.';return'Cannot reach the relay. Check the address and your internet connection.'}
+function mbList(){try{return JSON.parse(localStorage.getItem('nwgMail')||'[]')}catch(e){return[]}}
+function mbRemember(c,s){const l=mbList().filter(x=>x.c!==c);l.unshift({c,s,t:Date.now(),n:S.mapName||''});try{localStorage.setItem('nwgMail',JSON.stringify(l.slice(0,20)))}catch(e){}}
+function mbForget(c){try{localStorage.setItem('nwgMail',JSON.stringify(mbList().filter(x=>x.c!==c)))}catch(e){}S.msg='';r()}
+const mbSide=c=>{const x=mbList().find(y=>y.c===c);return x?x.s:null};
+function mbAgo(t){const d=Date.now()-t;if(d<90e3)return'just now';const m=Math.round(d/6e4);if(m<90)return m+' min ago';const h=Math.round(d/36e5);if(h<48)return h+' h ago';return Math.round(d/864e5)+' days ago'}
+function mailHost(me){if(!mbUrl()){S.msg='Set the relay address first.';r();return}lvTeardown();mbStop();hostNet(me);S.net.mail=true}
+async function mbCreate(){const N=S.net;S.ph='netmailmake';MB.err='';r();
+ try{let code=null;for(let n=0;n<5&&!code;n++){const c=mbCode();if(!(await mbReq('GET',c+'/setup')))code=c}
+  if(!code)throw new Error('no free code');
+  await mbReq('PUT',code+'/setup',N.setup);await mbReq('PUT',code+'/created',{'.sv':'timestamp'});
+  N.code=code;mbRemember(code,N.me);S.ph='netmailmade';r()}
+ catch(e){MB.err=mbErrText(e);r()}}
+function mbBegin(){const N=S.net;mbSeen();mbStart();N.next()}
+function mbSeen(){const N=S.net;if(!N||!N.code)return;MB.sw=Date.now();mbReq('PUT',N.code+'/seen/'+N.me,{'.sv':'timestamp'}).catch(()=>{})}
+function mbStart(){mbStop();MB.tm=setInterval(()=>mbTick(false),8000);mbTick(true)}
+function mbStop(){if(MB.tm){clearInterval(MB.tm);MB.tm=0}}
+function mbSend(seq,str){const N=S.net;(N.pend=N.pend||[]).push({seq,str});mbFlush()}
+async function mbFlush(){const N=S.net;if(!N||!N.mail||!N.pend||!N.pend.length||MB.fl)return;MB.fl=true;
+ try{while(N.pend.length){const q=N.pend[0];try{await mbReq('PUT',N.code+'/msgs/s'+q.seq+'_'+N.me,q.str)}catch(e){if(!(e&&(e.status===401||e.status===403)))throw e}N.pend.shift()}MB.err=''}
+ catch(e){MB.err=mbErrText(e)}finally{MB.fl=false;mbSetStatus()}}
+function mbIngest(ms){const N=S.net;let ch=false;
+ for(const[key,str]of Object.entries(ms||{})){const mm=/^s(\d+)_([01])$/.exec(key);if(!mm)continue;const seq=+mm[1],side=+mm[2];if(side===N.me||seq<N.seq||N.in[seq])continue;
+  const m=dec(str);if(!m||m.v!==1||m.sid!==N.sid||m.seq!==seq||m.from!==side)continue;N.in[seq]=m;ch=true}
+ return ch}
+async function mbTick(force){const N=S.net;if(!N||!N.mail||!N.code||MB.busy||S.ph==='end')return;if(document.hidden&&!force&&(++MB.skip%4))return;MB.busy=true;
+ try{await mbFlush();const ms=await mbReq('GET',N.code+'/msgs'),sn=await mbReq('GET',N.code+'/seen');MB.seen=[sn&&sn[0]||0,sn&&sn[1]||0];MB.okAt=Date.now();MB.err=MB.fl?MB.err:'';
+  if(Date.now()-MB.sw>120000)mbSeen();
+  if(S.net===N&&mbIngest(ms)){N.msg='';netTry();r()}else mbSetStatus()}
+ catch(e){MB.err=mbErrText(e);mbSetStatus()}finally{MB.busy=false}}
+// Rebuild the game from the stored messages (no animation, no screens), then leave it at the step the player must act on.
+function mbReplay(ms){const N=S.net,me=N.me,P={};
+ for(const[k,str]of Object.entries(ms)){const mm=/^s(\d+)_([01])$/.exec(k);if(!mm)continue;const m=dec(str);if(m&&m.v===1&&m.sid===N.sid&&m.seq===+mm[1]&&m.from===+mm[2])(P[+mm[1]]=P[+mm[1]]||{})[+mm[2]]={m,str}}
+ const keepAnim=S.noAnim;S.noAnim=true;MB.rp=true;let seq=1;
+ try{for(;;seq++){const p=P[seq];if(!p||!p[me]||!p[1-me])break;const a=p[me].m,b=p[1-me].m;
+   if(a.k!==b.k){N.warn='The two players’ messages for step '+seq+' do not match; the game cannot be rebuilt past this point.';break}
+   if(S.ph==='result'&&a.k==='ord')nxt();if(S.ph==='end')break;
+   if(a.k==='ord'){const sg=netSig();if((a.h&&a.h!==sg)||(b.h&&b.h!==sg))N.warn='This saved game does not replay identically (it may have been played on a different version of the game), so positions may differ.'}
+   N.seq=seq;netDone(a.k,a.d,b.d)}
+  N.seq=seq;const p=P[seq];
+  if(p&&(p[me]||p[1-me])){const any=(p[me]||p[1-me]).m;if(S.ph==='result'&&any.k==='ord')nxt();
+   if(p[1-me])N.in[seq]=p[1-me].m;if(p[me]){N.my={k:p[me].m.k,d:p[me].m.d};N.mySig=p[me].m.h||null;N.out=N.last=p[me].str}}
+  for(const[sq,pp]of Object.entries(P))if(pp[me])(N.hist=N.hist||{})[sq]=pp[me].str;
+  if(N.my&&N.in[N.seq])netTry()}
+ finally{S.noAnim=keepAnim;MB.rp=false}}
+async function mbOpen(code,side){code=mbNorm(code);if(code.length!==8){S.msg='A game code has 8 letters and digits.';S.ph='netmail';r();return}
+ MB.err='';S.msg='';S.ph='netmailload';MB.code=code;r();
+ try{const setup=await mbReq('GET',code+'/setup');if(!setup){S.msg='No game with that code was found on this relay.';S.ph='netmail';r();return}
+  if(side==null)side=mbSide(code);
+  if(side==null){const sn=await mbReq('GET',code+'/seen'),m=dec(setup);MB.pick={code,host:m?m.host:0,name:m?m.name:'',seen:sn||{}};S.ph='netmailpick';r();return}
+  if(!netJoinFrom(setup,false,{me:side,mail:true,code})){S.ph='netmail';r();return}
+  const ms=await mbReq('GET',code+'/msgs');mbReplay(ms||{});
+  mbRemember(code,side);mbSeen();mbStart();r()}
+ catch(e){MB.rp=false;S.ph='netmail';S.msg=mbErrText(e);r()}}
+async function mbTest(){MB.test='Testing…';r();try{const id='TEST'+Math.random().toString(36).slice(2,8).toUpperCase();await mbReq('PUT',id+'/seen/0',{'.sv':'timestamp'});const v=await mbReq('GET',id+'/seen/0');
+ MB.test=typeof v==='number'?'Connected: the relay accepts reads and writes.':'The relay answered but did not keep the test value. Check the rules.'}catch(e){MB.test=mbErrText(e)}r()}
+function mbStatText(){const N=S.net;if(!N||!N.mail)return'';const o=MB.seen[1-N.me],p=(N.pend||[]).length;
+ return(MB.err?'⚠ '+MB.err+' · ':'')+(p?'Sending your orders… keep this page open · ':'')+(o?'Opponent last opened the game '+mbAgo(o):'Opponent has not opened the game yet')+(MB.okAt?' · checked '+new Date(MB.okAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')}
+function mbSetStatus(){const e=document.getElementById('mbstat');if(e)e.textContent=mbStatText()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S&&S.net&&S.net.mail)mbTick(true)});
+const mbLink=c=>{try{const u=mbUrl();return/^https?:$/.test(location.protocol)?location.origin+location.pathname+'?game='+c+(u?'&relay='+encodeURIComponent(u):''):''}catch(e){return''}};
+const mbBarH=()=>`<div class="card" style="padding:4px 10px;font-size:13px">Turns-apart game <b style="font-family:monospace">${S.net.code}</b> · you are <b class="${'NS'[S.net.me]}">${NM[S.net.me]}</b> · <span id="mbstat">${esc(mbStatText())}</span> <button onclick="mbTick(true)">Check now</button></div>`;
+const mbWaitH=()=>{const N=S.net,st={buy1:'your first purchase',deploy:'your deployment',ord:'your orders'}[N.my.k];
+ return mbBarH()+`<div class="card"><h2>Waiting for your opponent</h2><p>You have locked in ${st}. You can close this page: your move is saved on the relay. To carry on later, open the game again (the link, or Two players on two devices → Turns hours apart → <b>Your games on this device</b>, game <b style="font-family:monospace">${N.code}</b>). While this page stays open it checks for your opponent’s move every few seconds.</p><button class="pri" onclick="mbTick(true)">Check now</button> <button onclick="goMenu(true)">Leave this game (resume it later)</button></div>`};
+const netMailH=()=>{const u=mbUrl(),list=mbList();
+ return`<h2>Two devices: turns hours apart</h2><div class="card"><p>You do not have to be online together. Each player’s orders are stored on a free online relay; come back whenever you like and the game rebuilds itself from the stored orders. ${S.msg?'<br><b>'+esc(S.msg)+'</b>':''}</p></div>
+<div class="card"><b>Relay</b> (set once on each device): ${u?'<code>'+esc(u)+'</code>':'<i>not set yet</i>'}<br><input id="mburl" placeholder="https://your-project-default-rtdb.firebaseio.com" value="${esc(u)}" style="width:100%;font:12px monospace"> <button onclick="mbSetUrl(document.getElementById('mburl').value)">Save</button> <button onclick="if(mbSetUrl(document.getElementById('mburl').value,true))mbTest()">Save and test</button>${MB.test?'<br><small>'+esc(MB.test)+'</small>':''}<br><small>One-time setup: a free Firebase Realtime Database, about five minutes. See the “Turns hours apart setup guide”.</small></div>
+${u?`<div class="card"><p><b>New game:</b> <button class="pri" onclick="mailHost(0)">Host as Blue</button><button class="pri" onclick="mailHost(1)">Host as Red</button></p><p><b>Open a game</b> (to join, or to carry on): <input id="mbcode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="GAME CODE" style="font:18px monospace;letter-spacing:3px;width:9em;text-transform:uppercase" onkeydown="if(event.key=='Enter')mbOpen(this.value,null)"> <button class="pri" onclick="mbOpen(document.getElementById('mbcode').value,null)">Open</button></p></div>`:''}
+${u&&list.length?`<div class="card"><b>Your games on this device</b><table style="width:100%">${list.map(x=>`<tr><td style="font-family:monospace">${esc(x.c)}</td><td><b class="${'NS'[x.s]}">${NM[x.s]}</b></td><td>${esc(x.n||'')}</td><td>${mbAgo(x.t)}</td><td><button class="pri" onclick="mbOpen('${x.c}',${x.s})">Resume</button> <button onclick="mbForget('${x.c}')">Forget</button></td></tr>`).join('')}</table><small>“Forget” only removes it from this list; the game stays on the relay.</small></div>`:''}
+<button onclick="S.ph='start';S.msg='';r()">Back</button>`};
+const mbMakeH=()=>`<h2>Creating the game…</h2><div class="card">${MB.err?'<p><b>'+esc(MB.err)+'</b></p><button class="pri" onclick="mbCreate()">Try again</button> <button onclick="goMenu(true)">Cancel</button>':'<p>Saving your game setup on the relay…</p>'}</div>`;
+const mbMadeH=()=>{const N=S.net,k=mbLink(N.code);return`<h2>Game created</h2><div class="card"><p>Game code <b style="font-family:monospace;font-size:26px;letter-spacing:4px">${N.code}</b></p><p>Send your opponent the code, or this link (it also carries the relay address):<br><input readonly id="mblink" value="${esc(k)}" style="width:100%;font:12px monospace"><br><button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('mblink').value)">Copy the link</button></p><p>You are <b class="${'NS'[N.me]}">${NM[N.me]}</b>. Start your first purchase now; your opponent can join whenever they like. This game is now on the list “Your games on this device”.</p><button class="pri" onclick="mbBegin()">Start my first purchase</button></div>`};
+const mbLoadH=()=>`<h2>Opening game ${esc(MB.code||'')}…</h2><div class="card"><p>Fetching the saved game from the relay and rebuilding it…</p></div>`;
+const mbPickH=()=>{const p=MB.pick,sd=i=>p.seen[i]?'last opened '+mbAgo(p.seen[i]):'has not opened it yet';
+ return`<h2>Open game <span style="font-family:monospace">${esc(p.code)}</span></h2><div class="card"><p>${esc(p.name||'')} Created by <b>${NM[p.host]}</b>. Blue ${sd(0)}; Red ${sd(1)}.</p><p>Which side are you? Pick only your own side: if you pick your opponent’s side you will see and play their orders.</p><button class="pri" onclick="mbOpen('${p.code}',0)">I am Blue${p.seen[0]?'':' (seat still open)'}</button> <button class="pri" onclick="mbOpen('${p.code}',1)">I am Red${p.seen[1]?'':' (seat still open)'}</button> <button onclick="S.ph='netmail';r()">Back</button></div>`};
 function LK(x){x=String(x||'').toUpperCase();return x=='E'?'G':x}
 function begin(ai,llm){S.ai=ai;S.llm=!!llm;S.cc=false;S.ins=['',''];S.man=[false,false];if(llm){S.ph='instr';r();return}openMap()}
 function startOrders(){if(S.net){S.cur=S.net.me;S.sel=null;r();return}if(S.cc){S.ai=0;S.ph='orders';llmTurn();return}if(S.ai!=null){S.cur=1-S.ai;S.sel=null;r()}else{S.cur=0;gate(0,'Turn '+G.turn+': '+(S.sub=='m'?'manoeuvre':'combat')+' orders')}}
@@ -760,16 +867,16 @@ function sideH(){const a=S.cur,u=S.sel&&G.by[S.sel],mine=G.units.filter(x=>x.arm
  return`<h3 class="${'NS'[a]}">${NM[a]}: ${S.sub=='m'?'manoeuvre':'combat'} orders, turn ${G.turn}</h3>`+(u?statsH(u)+(u.army==a&&onb(u)&&!u.rt?`<div class="card">${ctrlH(u)}</div>`:u.army==a?'<div class="card">Routing units move on their own.</div>':'<div class="card">Enemy orders are hidden.</div>'):'<div class="card">Click one of your units (or a roster row). Blue shading shows its arc and range. Unordered units Hold.</div>')+`<p>Orders set: ${Object.keys(S.ord[a]).length} of ${mine.length}</p><div class="card">${Object.entries(S.ord[a]).filter(([i,o])=>o[0]!='H').map(([i,o])=>`<div onclick="select('${i}')" style="cursor:pointer">${i}: ${oTxt(o)}</div>`).join('')||'No orders yet (everything Holds).'}</div><button class="pri" onclick="done()">${S.net?'Done: lock in my orders':'Done: hide my orders'}</button>`}
 function depSideH(){const a=S.dep=='secret'?S.cur:placing(),rem=G.rem[a],u=G.by[S.dsel];
  return`<h3 class="${'NS'[a]}">${NM[a]} places a unit (${rem.length} left)</h3><div class="card">Facing: ${[0,1,2,3,4,5].map(f=>`<button style="${f==S.df?'background:var(--ac);color:#fff':''}" onclick="S.df=${f};r()">${DN[f]}</button>`).join('')}<br>${S.dep=='secret'?'<button class="pri" onclick="secDone()" '+(rem.length?'disabled':'')+'>Done: hide my deployment</button><br>':''}Pick a unit, then click a shaded hex.${S.dep=='secret'?' Click one of your placed units to pick it up again. Your placement is hidden from the other side.':' Placement is public.'}</div><div class="card">${rem.map(x=>`<button style="${x.id==S.dsel?'background:var(--ac);color:#fff':''}" onclick="S.dsel='${x.id}';r()">${icon(x.k,a)} ${x.id}</button>`).join('')}</div>${u?statsH(u):''}`}
-function r(){const A=document.getElementById('app');let h;
+function r(){if(typeof MB!=='undefined'&&MB.rp)return;const A=document.getElementById('app');let h;
  if(S.net&&S.net.my){A.innerHTML=netWaitH();return}
  if(S.relay){A.innerHTML=relayH();return}
  if(S.wait){A.innerHTML='<div class="gate"><h2>'+S.wait+'</h2><p>This can take from a few seconds to a minute or two. It uses your own Claude usage.</p></div>';return}
  if(S.gate){const w=S.gate.who;A.innerHTML=`<div class="gate"><h2>Pass the device to <span class="${'NS'[w]}">${NM[w]}</span></h2><p>${S.gate.msg}<br>The other player should look away.</p><button class="pri" onclick="go()">${NM[w]} is ready</button></div>`;return}
  const p=S.ph;
  if(p=='start')h=`<h1>Napoleonic Tactical Wargame</h1>${artToggleH()}<div class="card"><p>A turn-based battle on a hex map with no dice: every result comes from unit stats, terrain and positions, and the uncertainty comes from hidden, simultaneous orders. Rules v0.5 (draft), stat set v0.5.</p><p><b>Key rules.</b> Each turn has a manoeuvre sub-turn and then a combat sub-turn. A unit moves up to two straight legs (the second turning at most 60°) and keeps its facing when it moves; only a Turn order changes it. Range counts the hexes between shooter and target, and a unit with Melee must use Melee, not Fire, against an adjacent target. A unit can fire after moving only if it has at least 1 Mobility left; lancers always can. By default each side spends 490 to 560 of 700 francs, shows that first purchase, then spends the rest, and an army breaks when it has lost 45% of the francs it spent, with a 15-turn limit. The setup screens let you change these, the map and the armies.</p><p><b>Reading the board.</b> The yellow arrow is a unit’s facing (with the artistic symbols on, the picture itself turns to face that way, and a blue or red disc beside it shows the side). Manpower shows as tokens: a large dark chip is 5, a small white chip is 1. A dashed outline means the unit is reduced, and an R badge means it is routing. Orders are hidden: in a two-player game the screen goes blank between players, and unit positions, Manpower and reduced status are always visible but orders are not.</p></div>
-<div class="card"><h3>Choose an opponent</h3><p><b>The built-in AI:</b> <button class="pri" onclick="begin(1)">Play Blue</button><button class="pri" onclick="begin(0)">Play Red</button></p><p><b>An LLM</b> (the built-in Claude, or any LLM by copy and paste): <button class="pri" onclick="begin(1,1)">Play Blue against an LLM</button><button class="pri" onclick="begin(0,1)">Play Red against an LLM</button></p><p><b>Two LLMs:</b> <button class="pri" onclick="beginCC()">LLM against LLM</button></p><p><b>Two players</b> on one device: <button class="pri" onclick="begin(null)">Two players, one device</button></p><p><b>Two players on two devices:</b> <button class="pri" onclick="S.ph='netcoded';S.msg='';r()">Coded messages</button><button class="pri" onclick="S.ph='netlive';S.msg='';r()">Live play (both online now)</button><button disabled title="Not built yet">Turns hours apart (coming later)</button></p></div>
+<div class="card"><h3>Choose an opponent</h3><p><b>The built-in AI:</b> <button class="pri" onclick="begin(1)">Play Blue</button><button class="pri" onclick="begin(0)">Play Red</button></p><p><b>An LLM</b> (the built-in Claude, or any LLM by copy and paste): <button class="pri" onclick="begin(1,1)">Play Blue against an LLM</button><button class="pri" onclick="begin(0,1)">Play Red against an LLM</button></p><p><b>Two LLMs:</b> <button class="pri" onclick="beginCC()">LLM against LLM</button></p><p><b>Two players</b> on one device: <button class="pri" onclick="begin(null)">Two players, one device</button></p><p><b>Two players on two devices:</b> <button class="pri" onclick="S.ph='netcoded';S.msg='';r()">Coded messages</button><button class="pri" onclick="S.ph='netlive';S.msg='';r()">Live play (both online now)</button><button class="pri" onclick="S.ph='netmail';S.msg='';r()">Turns hours apart</button></p></div>
 <div class="card"><small>The built-in Claude makes one request per decision from this page, using your own Claude account and usage (no API key); the first request asks your permission. If a request fails, or if you choose copy and paste, the game shows the prompt for you to paste into any LLM and waits for the reply. An LLM also chooses its own army and deployment, and after a battle you can optionally ask for an account of it.</small></div><button onclick="openDev()">Developer mode</button>`;
- else if(p=='netsetup')h=netSetupH();else if(p=='netjoin')h=netJoinH();else if(p=='netcoded')h=netCodedH();else if(p=='netlive')h=netLiveH();else if(p=='netlivewait')h=liveWaitH();else if(p=='netlivejoin')h=liveJoinH();else if(p=='dev')h=devH();else if(p=='map')h=mapH();else if(p=='setup')h=setupH();else if(p=='scn'){scBuild();h=scH()}else if(p=='instr')h=instrH();else if(p=='depmode')h=depModeH();else if(p=='buy1'||p=='buy2')h=buyH();
+ else if(p=='netsetup')h=netSetupH();else if(p=='netjoin')h=netJoinH();else if(p=='netcoded')h=netCodedH();else if(p=='netlive')h=netLiveH();else if(p=='netlivewait')h=liveWaitH();else if(p=='netlivejoin')h=liveJoinH();else if(p=='netmail')h=netMailH();else if(p=='netmailmake')h=mbMakeH();else if(p=='netmailmade')h=mbMadeH();else if(p=='netmailload')h=mbLoadH();else if(p=='netmailpick')h=mbPickH();else if(p=='dev')h=devH();else if(p=='map')h=mapH();else if(p=='setup')h=setupH();else if(p=='scn'){scBuild();h=scH()}else if(p=='instr')h=instrH();else if(p=='depmode')h=depModeH();else if(p=='buy1'||p=='buy2')h=buyH();
  else if(p=='reveal')h=`<h2>First purchases revealed</h2>${S.notice?'<p><i>'+S.notice+'</i></p>':''}<div class="card"><b class="N">Blue</b> (${tot(0)} francs): ${list(0)}</div><div class="card"><b class="S">Red</b> (${tot(1)} francs): ${list(1)}</div><button class="pri" onclick="reveal()">Continue to second purchase</button>`;
  else if(p=='deploy')h=`<div class="row"><div class="main">${boardH()}</div><div class="side">${depSideH()}</div></div>${rosterH()}`;
  else if(p=='orders')h=hdrH()+`<div class="row"><div class="main">${boardH()}</div><div class="side">${sideH()}</div></div>${rosterH()}`;
